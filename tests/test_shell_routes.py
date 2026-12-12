@@ -1,6 +1,6 @@
 import re
 
-INLINE = re.compile(r"\sstyle=|<script(?![^>]*\bsrc=)|\son[a-z]+=", re.I)
+INLINE = re.compile(r"\sstyle=|<script(?![^>]*\bsrc=)|\son[a-z]+=", re.IGNORECASE)
 
 
 def only_project_id(case) -> str:
@@ -75,6 +75,7 @@ def test_dev_ui_disabled_by_default(case):
 
 def test_dev_ui_enabled_with_env(monkeypatch, test_dsn):
     from fastapi.testclient import TestClient
+
     from worklore.app import create_app
 
     monkeypatch.setenv("WORKLORE_DEV_UI", "true")
@@ -121,3 +122,12 @@ def test_theme_form_preserves_current_path_and_query(case):
     agents = case.clients["lin"].get("/org/agents")
     assert agents.status_code == 200
     assert 'name="next" value="/org/agents"' in agents.text
+
+
+def test_pilot_menus_only_offer_implemented_routes(case):
+    assert case.login("lin").status_code == 303
+    html = case.home("lin").text
+    for path in ("/account", "/organizations/new", "/join", "/session/organization"):
+        assert f'"{path}"' not in html
+    assert 'href="/private"' in html and "试点团队" in html
+    assert 'data-logout' in html and 'data-theme-menu' in html

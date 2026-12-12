@@ -7,7 +7,6 @@ from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 
-
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 PILOT_PASSWORDS = {
@@ -31,6 +30,8 @@ def test_dsn():
 
 
 class IdentityCase:
+    passwords = PILOT_PASSWORDS
+
     def __init__(self, app):
         self.app = app
         self.clients = {}

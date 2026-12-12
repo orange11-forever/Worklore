@@ -1,4 +1,5 @@
 import json
+from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -17,13 +18,26 @@ from psycopg.types.json import Jsonb
 from worklore.db import Tx
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.policy import (
-    DRAFT_READ, PERSONAL_MODEL, PREPARE_BRIEF, SHAREABLE, PolicyDenied,
-    owned_draft, project_scope, record_denial, selected_fields,
+    DRAFT_READ,
+    PERSONAL_MODEL,
+    PREPARE_BRIEF,
+    SHAREABLE,
+    PolicyDenied,
+    effective_allowance,
+    owned_draft,
+    project_scope,
+    record_denial,
+    selected_fields,
 )
-from worklore.identity.session import SESSION_COOKIE, Actor, Session, check_write, find_session
+from worklore.identity.session import (
+    SESSION_COOKIE,
+    Actor,
+    Session,
+    check_write,
+    find_session,
+)
 from worklore.ui.context import build_shell
 from worklore.ui.render import render
-
 
 _PREVIEW_KEY = token_bytes(32)
 
@@ -110,7 +124,7 @@ def _preview_signature(session: Session, command: Command, project, values: dict
     message = json.dumps([
         session.csrf_token, str(command.actor.org_id), str(command.actor.id), session.actor_version,
         str(command.id), command.digest, str(project["membership_id"]), project["role"],
-        project["version"], project["name"], values,
+        project["version"], project["name"], project["slug"], values,
     ], sort_keys=True, separators=(",", ":")).encode()
     return digest(_PREVIEW_KEY, message, "sha256").hex()
 
@@ -122,23 +136,55 @@ def _private_context(tx: Tx, actor: Actor) -> dict:
            ORDER BY created_at DESC, id""", params,
     ).fetchall()
     projects = tx.execute(
-        """SELECT p.id, p.name FROM projects AS p
+        """SELECT p.id, p.name, p.slug FROM projects AS p
            JOIN project_members AS m ON m.project_id = p.id AND m.org_id = p.org_id
            WHERE m.org_id = %s AND m.actor_id = %s AND m.role IN ('owner', 'technical')
            ORDER BY p.name, p.id""", params,
     ).fetchall()
     assistants = tx.execute(
-        """SELECT id, display_name FROM actors WHERE org_id = %s AND owner_id = %s
+        """SELECT id, display_name, slug FROM actors WHERE org_id = %s AND owner_id = %s
              AND kind = 'personal' AND enabled ORDER BY display_name, id""", params,
     ).fetchall()
     shares = tx.execute(
-        """SELECT s.id, s.fields, s.created_at, p.name, a.display_name FROM project_shares AS s
+        """SELECT s.id, s.fields, s.created_at, p.name, p.slug AS project_slug, a.display_name FROM project_shares AS s
            JOIN projects AS p ON p.id = s.project_id AND p.org_id = s.org_id
            JOIN project_members AS m ON m.project_id = s.project_id AND m.org_id = s.org_id
            LEFT JOIN actors AS a ON a.id = s.owner_id AND a.org_id = s.org_id
            WHERE s.org_id = %s AND m.actor_id = %s ORDER BY s.created_at DESC, s.id""", params,
     ).fetchall()
     return {"drafts": drafts, "projects": projects, "assistants": assistants, "shares": shares}
+
+
+def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
+    grants = tx.execute(
+        """SELECT g.*, a.display_name, a.slug AS assistant_slug, a.enabled, p.tool_call_limit,
+                  p.name AS project_name, p.slug AS project_slug,
+                  g.expires_at <= statement_timestamp() AS expired,
+                  g.revoked_at IS NULL AND g.expires_at > statement_timestamp() AS active
+           FROM private_grants AS g JOIN projects AS p ON p.id = g.project_id
+           JOIN actors AS a ON a.id = g.assistant_id WHERE g.draft_id = %s
+           ORDER BY g.created_at DESC, g.id""", (draft_id,),
+    ).fetchall()
+    by_scope = defaultdict(list)
+    for row in grants:
+        by_scope[row["assistant_id"], row["project_id"]].append(row)
+    labels = {
+        "explicit_denial": "被拒绝规则阻止",
+        "project_budget_exhausted": "项目额度已用完",
+        "grant_budget_exhausted": "次数已用完",
+        "grant_unavailable": "已被替代",
+    }
+    for scope in by_scope.values():
+        try:
+            current = effective_allowance(scope, scope[0]["tool_call_limit"])
+            reason = None
+        except PolicyDenied as exc:
+            current, reason = None, labels[exc.reason]
+        for row in scope:
+            row["blocked_reason"] = None if row is current else reason or "已被替代"
+            if not row["enabled"]:
+                row["blocked_reason"] = "助理已停用"
+    return grants
 
 
 Version = Annotated[int, Form(ge=1)]
@@ -162,13 +208,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
             if draft_id is not None:
                 with _access(tx, actor, DRAFT_READ, draft_id, project_id):
                     draft = owned_draft(tx, actor, draft_id)
-                grants = tx.execute(
-                    """SELECT g.*, a.display_name, p.name AS project_name,
-                              g.expires_at <= clock_timestamp() AS expired
-                       FROM private_grants AS g JOIN projects AS p ON p.id = g.project_id
-                       JOIN actors AS a ON a.id = g.assistant_id WHERE g.draft_id = %s
-                       ORDER BY g.created_at DESC, g.id""", (draft_id,),
-                ).fetchall()
+                grants = _grant_history(tx, draft_id)
                 if project_id is not None:
                     with _access(tx, actor, "share.preview", draft_id, project_id):
                         project = project_scope(tx, actor.org_id, actor.id, project_id)
@@ -177,7 +217,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                                               [draft_id, project_id, draft["version"], selection])
                     values = {field: draft[field] for field in selection}
                     preview = {
-                        "project_id": project_id, "project_name": project["name"],
+                        "project_id": project_id, "project_name": project["name"], "project_slug": project["slug"],
                         "values": values, "command_id": command.id,
                         "token": _preview_signature(session, command, project, values),
                     }

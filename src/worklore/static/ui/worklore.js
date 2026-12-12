@@ -127,12 +127,28 @@
     if (toggleBtn) toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
   }
 
-  try {
-    if (window.localStorage.getItem("wl:sidebar-collapsed") === "1") {
-      root.dataset.sidebar = "collapsed";
-      if (collapseBtn) collapseBtn.setAttribute("aria-expanded", "false");
+  const desktop = window.matchMedia("(min-width: 961px)");
+  const mobile = window.matchMedia("(max-width: 640px)");
+  function setDesktopCollapsed(collapsed) {
+    if (collapsed) root.dataset.sidebar = "collapsed";
+    else delete root.dataset.sidebar;
+    if (collapseBtn) {
+      collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+      collapseBtn.setAttribute("aria-label", collapsed ? "展开侧栏" : "折叠侧栏");
     }
-  } catch {}
+  }
+
+  function syncSidebar() {
+    let collapsed = false;
+    try {
+      collapsed = window.localStorage.getItem("wl:sidebar-collapsed") === "1";
+    } catch {}
+    setDrawerOpen(false);
+    setDesktopCollapsed(desktop.matches && collapsed);
+  }
+  syncSidebar();
+  desktop.addEventListener("change", syncSidebar);
+  mobile.addEventListener("change", syncSidebar);
 
   if (toggleBtn) {
     toggleBtn.addEventListener("click", () => setDrawerOpen(root.dataset.sidebar !== "open"));
@@ -143,9 +159,7 @@
   if (collapseBtn) {
     collapseBtn.addEventListener("click", () => {
       const nextCollapsed = root.dataset.sidebar !== "collapsed";
-      if (nextCollapsed) root.dataset.sidebar = "collapsed";
-      else delete root.dataset.sidebar;
-      collapseBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+      setDesktopCollapsed(nextCollapsed);
       try {
         window.localStorage.setItem("wl:sidebar-collapsed", nextCollapsed ? "1" : "0");
       } catch {}

@@ -8,7 +8,6 @@ from worklore.db import Tx
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.session import Actor
 
-
 DRAFT_READ = "draft.read"
 PREPARE_BRIEF = "prepare_brief"
 PERSONAL_MODEL = "personal_model"
@@ -38,7 +37,7 @@ def selected_fields(fields: list[str]) -> list[str]:
 
 def project_scope(tx: Tx, org_id: UUID, owner_id: UUID, project_id: UUID):
     row = tx.execute(
-        """SELECT p.name, p.version, p.tool_call_limit, m.role, m.membership_id
+        """SELECT p.name, p.slug, p.version, p.tool_call_limit, m.role, m.membership_id
            FROM projects AS p JOIN project_members AS m ON m.project_id = p.id AND m.org_id = p.org_id
            WHERE p.id = %s AND p.org_id = %s AND m.actor_id = %s
              AND m.role IN ('owner', 'technical') FOR SHARE OF p, m""",
@@ -61,6 +60,22 @@ def owned_draft(tx: Tx, owner: Actor, draft_id: UUID, *, exclusive: bool = False
     if draft is None:
         raise PolicyDenied("draft_unavailable", missing=True)
     return draft
+
+
+def effective_allowance(grants: list[dict], limit: int, *, retry: bool = False) -> dict:
+    """Inspect one draft/assistant/project scope, newest first, without spending a call."""
+    if any(item["active"] and item["decision"] == "deny" for item in grants):
+        raise PolicyDenied("explicit_denial")
+    # Never fall back to an older allow after the latest one expires or is revoked.
+    grant = next((item for item in grants if item["decision"] == "allow"), None)
+    if grant is None or not grant["active"]:
+        raise PolicyDenied("grant_unavailable")
+    if not retry:
+        if sum(item["used_calls"] for item in grants) >= limit:
+            raise PolicyDenied("project_budget_exhausted")
+        if grant["used_calls"] >= grant["call_limit"]:
+            raise PolicyDenied("grant_budget_exhausted")
+    return grant
 
 
 def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: UUID,
@@ -96,18 +111,8 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
            ORDER BY created_at DESC, id FOR UPDATE""",
         (resource_id, actor.id, project_id, action, PREPARE_BRIEF, PERSONAL_MODEL),
     ).fetchall()
-    if any(grant["active"] and grant["decision"] == "deny" for grant in grants):
-        raise PolicyDenied("explicit_denial")
-    # The latest allowance defines the scope even after it expires, runs out, or is revoked.
-    grant = next((item for item in grants if item["decision"] == "allow"), None)
-    if grant is None or not grant["active"]:
-        raise PolicyDenied("grant_unavailable")
-    if receipt is None:
-        if sum(item["used_calls"] for item in grants) >= project["tool_call_limit"]:
-            raise PolicyDenied("project_budget_exhausted")
-        if grant["used_calls"] >= grant["call_limit"]:
-            raise PolicyDenied("grant_budget_exhausted")
-    elif receipt["result_id"] != grant["id"] or receipt["result_version"] != grant["version"]:
+    grant = effective_allowance(grants, project["tool_call_limit"], retry=receipt is not None)
+    if receipt and (receipt["result_id"] != grant["id"] or receipt["result_version"] != grant["version"]):
         raise PolicyDenied("grant_changed")
 
     values = tx.execute(

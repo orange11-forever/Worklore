@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 
-
 PRIVATE_NOTE = "仅本人可见的计划 12-ABC"
 
 
@@ -526,3 +525,34 @@ def test_concurrent_delegation_cannot_overspend_one_call(sharing, retry_same_com
         assert sorted(calls.map(lambda _: request_call(), range(2))) == expected
     with sharing.transaction() as tx:
         assert tx.execute("SELECT used_calls FROM private_grants").fetchone()["used_calls"] == 1
+
+
+def test_grant_history_matches_effective_authority(sharing):
+    draft = sharing.create("lin")
+    assert sharing.grant(draft, call_limit=1).status_code == 303
+    assert sharing.grant(draft, fields=["checks"], decision="deny").status_code == 303
+    denied = sharing.latest_grant()
+    history = sharing.private("lin", draft_id=draft).text
+    assert "解除拒绝" in history and "整份草稿" in history
+    assert "被拒绝规则阻止" in history and "可能恢复" in history
+    assert sharing.revoke(denied).status_code == 303
+    assert sharing.read_delegated(draft)[1] == {"goal": "增加筛选"}
+    assert "次数已用完" in sharing.private("lin", draft_id=draft).text
+
+
+def test_identify_same_name_destinations(sharing):
+    draft = sharing.create("lin")
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE projects SET name = '同名项目'")
+        tx.execute(
+            """INSERT INTO actors (org_id, kind, slug, display_name, owner_id)
+               SELECT org_id, kind, 'other-helper', display_name, owner_id
+               FROM actors WHERE slug = 'lin-assistant'"""
+        )
+    assert sharing.grant(draft).status_code == 303
+    preview = sharing.preview(draft)
+    assert "product-pilot" in preview.text.split('id="share-preview"', 1)[1].split("</section>", 1)[0]
+    for slug in ("product-pilot", "other", "lin-assistant", "other-helper"):
+        assert f"@{slug}" in preview.text
+    assert sharing.share(draft, preview).status_code == 303
+    assert "@product-pilot" in sharing.private("chen").text

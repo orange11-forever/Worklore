@@ -9,7 +9,7 @@
   <label for="{{ id }}">接收项目</label>
   <select id="{{ id }}" class="wl-input" name="project_id" required>
     <option value="">选择项目</option>
-    {% for project in projects %}<option value="{{ project.id }}">{{ project.name }}</option>{% endfor %}
+    {% for project in projects %}<option value="{{ project.id }}">{{ project.name }} · @{{ project.slug }}</option>{% endfor %}
   </select>
 </div>
 {% endmacro %}
@@ -61,7 +61,7 @@
   {% set _ = preview_items.append({'label': '私人备注', 'shared': false}) %}
   <section class="wl-panel" id="share-preview" aria-labelledby="preview-title">
     <h2 id="preview-title">分享预览</h2>
-    <p class="wl-muted">接收项目：<strong>{{ preview.project_name }}</strong></p>
+    <p class="wl-muted">接收项目 <strong>{{ preview.project_name }} · @{{ preview.project_slug }}</strong></p>
     {{ field_preview(preview_items) }}
     <form class="wl-actions" action="/shares" method="post">
       {{ command_fields(session.csrf_token, draft.version, preview.command_id) }}
@@ -127,11 +127,11 @@
         <form class="wl-form" action="/grants" method="post">
           {{ command_fields(session.csrf_token, draft.version, uuid4()) }}
           <input type="hidden" name="draft_id" value="{{ draft.id }}">
-          <p class="wl-muted">助理可在指定项目中使用个人整理模型。发布项目副本需要本人确认。</p>
+          <p class="wl-muted">允许规则只开放所选字段。拒绝规则阻止助理在该项目中读取整份草稿。项目分享需本人另行确认。</p>
           <div class="wl-field">
             <label for="assistant-id">接收委托的助理</label>
             <select id="assistant-id" class="wl-input" name="assistant_id" required>
-              {% for assistant in assistants %}<option value="{{ assistant.id }}">{{ assistant.display_name }}</option>{% endfor %}
+              {% for assistant in assistants %}<option value="{{ assistant.id }}">{{ assistant.display_name }} · @{{ assistant.slug }}</option>{% endfor %}
             </select>
           </div>
           {{ project_choice('grant-project') }}
@@ -168,27 +168,38 @@
           {% for grant in grants %}
           <article class="wl-grant-row">
             <div class="wl-grant-row__head">
-              <h3>{{ grant.display_name }} · {{ grant.project_name }}</h3>
+              <h3>{{ grant.display_name }} @{{ grant.assistant_slug }} · {{ grant.project_name }} @{{ grant.project_slug }}</h3>
               {% if grant.revoked_at %}
               {{ status_chip('neutral', '已撤销') }}
               {% elif grant.expired %}
               {{ status_chip('neutral', '已到期') }}
               {% elif grant.decision == 'deny' %}
-              {{ status_chip('bad', '拒绝读取') }}
+              {{ status_chip('bad', '拒绝整份草稿') }}
+              {% elif grant.blocked_reason %}
+              {{ status_chip('warn', grant.blocked_reason) }}
               {% else %}
               {{ status_chip('ok', '有效') }}
               {% endif %}
             </div>
             <p class="wl-muted">
-              {{ '拒绝读取' if grant.decision == 'deny' else '允许读取' }} ·
-              {% for field in grant.fields %}{{ labels[field] }}{% if not loop.last %}、{% endif %}{% endfor %}
-              · 已用 {{ grant.used_calls }}/{{ grant.call_limit }} 次 · {{ grant.expires_at.strftime('%Y-%m-%d %H:%M UTC') }} 到期
+              {% if grant.decision == 'allow' %}
+              允许读取 {% for field in grant.fields %}{{ labels[field] }}{% if not loop.last %}、{% endif %}{% endfor %}
+              · 已用 {{ grant.used_calls }}/{{ grant.call_limit }} 次 ·
+              {% else %}
+              拒绝范围覆盖整份草稿 ·
+              {% endif %}
+              {{ grant.expires_at.strftime('%Y-%m-%d %H:%M UTC') }} 到期
             </p>
             {% if not grant.revoked_at and not grant.expired %}
             <form class="wl-actions" action="/grants/{{ grant.id }}/revoke" method="post">
               {{ command_fields(session.csrf_token, grant.version, uuid4()) }}
+              {% if grant.decision == 'deny' %}
+              <button class="wl-btn wl-btn--secondary" type="submit" data-write>解除拒绝</button>
+              <span class="wl-muted">解除或到期后，仍有效的允许规则可能恢复。若要持续阻止读取，请先撤销允许规则。</span>
+              {% else %}
               <button class="wl-btn wl-btn--secondary" type="submit" data-write>撤销委托</button>
               <span class="wl-muted">撤销后停止新的读取，已发布的项目副本按项目保留规则处理。</span>
+              {% endif %}
             </form>
             {% endif %}
           </article>
@@ -224,7 +235,7 @@
           {% for share in shares %}
           <article class="wl-grant-row">
             <div class="wl-grant-row__head">
-              <h3>{{ share.name }}</h3>
+              <h3>{{ share.name }} · @{{ share.project_slug }}</h3>
               <span class="wl-muted">{{ share.display_name or '原作者' }} · {{ share.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
             </div>
             {{ displayed_fields(share.fields) }}

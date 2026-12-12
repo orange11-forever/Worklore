@@ -83,6 +83,18 @@ def test_gallery_screenshots(page, live_server, theme):
     assert page.errors == []
 
 
+@pytest.mark.parametrize(("width", "mobile", "collapse"), [
+    (375, True, False),
+    (768, False, False),
+    (1200, False, True),
+])
+def test_only_usable_sidebar_controls_appear(page, live_server, width, mobile, collapse):
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(live_server + "/dev/ui/shell/single-member")
+    assert page.locator("[data-sidebar-toggle]").is_visible() == mobile
+    assert page.locator("[data-sidebar-collapse]").is_visible() == collapse
+
+
 def test_sidebar_drawer_mobile_and_collapse_desktop(browser, live_server):
     mobile_ctx = browser.new_context(viewport={"width": 390, "height": 800})
     try:

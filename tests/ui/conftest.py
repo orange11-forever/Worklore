@@ -1,14 +1,15 @@
 import re
 from collections.abc import Callable
+from contextlib import contextmanager
 
 import pytest
 from fastapi import Request
-from fastapi.testclient import TestClient
 from fastapi.templating import Jinja2Templates
+from fastapi.testclient import TestClient
 
 from worklore.db import PACKAGE
 
-INLINE = re.compile(r"\sstyle=|<script(?![^>]*\bsrc=)|\son[a-z]+=", re.I)
+INLINE = re.compile(r"\sstyle=|<script(?![^>]*\bsrc=)|\son[a-z]+=", re.IGNORECASE)
 
 
 def fake_request(
@@ -234,24 +235,21 @@ def dev_client() -> TestClient:
     return TestClient(build_dev_app())
 
 
-@pytest.fixture(scope="session")
-def live_server():
+@contextmanager
+def serve(app):
     import socket
     import threading
     import time
 
     import uvicorn
 
-    from worklore.ui.dev import build_dev_app
-
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    sock.close()
 
-    config = uvicorn.Config(build_dev_app(), host="127.0.0.1", port=port, log_level="error")
+    config = uvicorn.Config(app, log_level="error")
     server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
 
     deadline = time.monotonic() + 10.0
@@ -266,6 +264,21 @@ def live_server():
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+        sock.close()
+
+
+@pytest.fixture(scope="session")
+def live_server():
+    from worklore.ui.dev import build_dev_app
+
+    with serve(build_dev_app()) as url:
+        yield url
+
+
+@pytest.fixture
+def workspace_server(case):
+    with serve(case.app) as url:
+        yield url
 
 
 @pytest.fixture(scope="module")
