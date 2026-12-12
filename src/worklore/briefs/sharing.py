@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 from hmac import compare_digest, digest
+from re import fullmatch
 from secrets import token_bytes
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -46,21 +47,34 @@ def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id:
                               [draft_id, project_id, proof.expected_version, selection])
     receipt = command.receipt(tx)
     project = project_scope(tx, owner.org_id, owner.id, project_id)
-    if len(proof.preview_token) != 64 or not proof.preview_token.isascii():
+    if not fullmatch(r"[0-9a-f]{64}", proof.preview_token):
         raise PolicyDenied("preview_required")
     preview_digest = sha256(f"{session.csrf_token}/{proof.preview_token}".encode("ascii")).hexdigest()
-    if receipt and "preview_digest" in receipt["authority"]:
-        if not compare_digest(preview_digest, receipt["authority"]["preview_digest"]):
-            raise PolicyDenied("preview_required")
+    if receipt:
+        authority = receipt["authority"]
+        if "preview_digest" in authority:
+            if not compare_digest(preview_digest, authority["preview_digest"]):
+                raise PolicyDenied("preview_required")
+        else:
+            # Legacy receipts predate the stored proof digest. Only the existing copy can be returned.
+            if (authority.get("project_id") != str(project_id) or authority.get("role") != project["role"]
+                    or ("membership_id" in authority and authority["membership_id"] != str(project["membership_id"]))):
+                raise PolicyDenied("share_unavailable", missing=True)
+            stored_share = tx.execute(
+                """SELECT id FROM project_shares WHERE id = %s AND org_id = %s AND project_id = %s
+                   AND owner_id = %s AND source_draft_id = %s AND source_version = %s
+                   AND fields ?& %s::text[] AND fields - %s::text[] = '{}'::jsonb FOR SHARE""",
+                (receipt["result_id"], owner.org_id, project_id, owner.id, draft_id, proof.expected_version,
+                 selection, selection),
+            ).fetchone()
+            if stored_share is None:
+                raise PolicyDenied("share_unavailable", missing=True)
         return receipt["result_id"]
 
     expect_version(draft["version"], proof.expected_version)
     values = {field: draft[field] for field in selection}
     if not compare_digest(proof.preview_token, _preview_signature(session, command, project, values)):
         raise PolicyDenied("preview_required")
-    if receipt:
-        return receipt["result_id"]
-
     share = tx.execute(
         """INSERT INTO project_shares (org_id, project_id, owner_id, source_draft_id, source_version, fields)
            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
@@ -209,7 +223,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
             actor = session.actor
             with _access(tx, actor, "grant.create", draft_id, project_id):
                 draft = owned_draft(tx, actor, draft_id, exclusive=True)
-                selection = list(SHAREABLE) if decision == "deny" else selected_fields(fields or [])
+                selection = list(SHAREABLE) if decision == "deny" and not fields else selected_fields(fields or [])
                 command = Command.prepare(actor, command_id, "grant.create", [
                     draft_id, project_id, assistant_id, expected_version, selection, minutes, call_limit, decision,
                 ])

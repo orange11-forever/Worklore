@@ -219,6 +219,94 @@ def test_direct_publish_requires_preview_and_reuses_http_command(sharing):
         assert tx.execute("SELECT id FROM project_shares").fetchall() == [{"id": share_id}]
 
 
+@pytest.mark.parametrize("has_membership", [True, False])
+def test_legacy_share_receipt_replays_after_preview_key_rotation(sharing, monkeypatch, has_membership):
+    from worklore.briefs import sharing as sharing_module
+
+    draft_id = sharing.create("lin")
+    preview = sharing.preview(draft_id)
+    pending = sharing.preview(draft_id)
+    assert sharing.share(draft_id, preview).status_code == 303
+    old_copy = sharing.snapshot()
+    command_id = sharing.preview_input(preview, "command_id")
+    obsolete = ["preview_digest"] if has_membership else ["preview_digest", "membership_id"]
+    monkeypatch.setattr(sharing_module, "_PREVIEW_KEY", b"different preview signing key")
+    assert sharing.share(draft_id, preview, preview_token="0" * 64).status_code == 403
+    assert sharing.share(draft_id, preview).status_code == 303
+    with sharing.transaction() as tx:
+        legacy = tx.execute(
+            "UPDATE command_receipts SET authority = authority - %s::text[] WHERE command_id = %s RETURNING *",
+            (obsolete, command_id),
+        ).fetchone()
+    assert sharing.share(draft_id, pending).status_code == 403
+    assert sharing.share(draft_id, preview, csrf_token="wrong").status_code == 403
+    assert sharing.share(draft_id, preview, preview_token="!" * 64).status_code == 403
+    assert sharing.share(draft_id, preview, expected_version=2).status_code == 409
+    assert sharing.share(draft_id, preview, fields=["goal"]).status_code == 409
+    assert sharing.share(draft_id, preview, project_id=str(sharing.other_project_id)).status_code == 409
+    assert sharing.share(draft_id, preview).status_code == 303
+
+    # The successful command refers to the stored share's version, even if the draft has since advanced.
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE private_drafts SET version = 2 WHERE id = %s", (draft_id,))
+    assert sharing.share(draft_id, preview).status_code == 303
+    assert sharing.snapshot() == old_copy
+    with sharing.transaction() as tx:
+        receipts = tx.execute("SELECT * FROM command_receipts WHERE action = 'share.publish'").fetchall()
+        assert receipts == [legacy]
+        tx.execute("UPDATE project_shares SET source_version = 2 WHERE id = %s", (old_copy["id"],))
+    assert sharing.share(draft_id, preview).status_code in (403, 404, 409)
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE project_shares SET source_version = 1 WHERE id = %s", (old_copy["id"],))
+        tx.execute("UPDATE project_shares SET fields = fields - 'checks' WHERE id = %s", (old_copy["id"],))
+    assert sharing.share(draft_id, preview).status_code in (403, 404, 409)
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE project_shares SET fields = jsonb_set(fields, '{checks}', to_jsonb(%s::text)) WHERE id = %s",
+                   (old_copy["fields"]["checks"], old_copy["id"]))
+        tx.execute("UPDATE command_receipts SET authority = jsonb_set(authority, '{project_id}', to_jsonb(%s::text))"
+                   " WHERE command_id = %s", (str(sharing.other_project_id), command_id))
+    assert sharing.share(draft_id, preview).status_code in (403, 404, 409)
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE command_receipts SET authority = jsonb_set(authority, '{project_id}', to_jsonb(%s::text))"
+                   " WHERE command_id = %s", (str(sharing.project_id), command_id))
+    membership = sharing.leave_project()
+    assert sharing.share(draft_id, preview).status_code == 404
+    sharing.rejoin_project(membership)
+    if has_membership:
+        assert sharing.share(draft_id, preview).status_code in (403, 404, 409)
+    else:
+        assert sharing.share(draft_id, preview).status_code == 303
+    assert sharing.snapshot() == old_copy
+
+
+def test_legacy_explicit_deny_retry_preserves_command_digest(sharing):
+    from worklore.identity.commands import Command
+    from worklore.identity.session import SESSION_COOKIE, find_session
+
+    draft_id = sharing.create("lin")
+    assistant = sharing.assistant()
+    command_id = uuid4()
+    fields = ["goal", "checks"]
+    assert sharing.grant(draft_id, fields=fields[::-1], decision="deny", command_id=command_id).status_code == 303
+    with sharing.transaction() as tx:
+        session = find_session(tx, sharing.identity.clients["lin"].cookies.get(SESSION_COOKIE))
+        legacy_command = Command.prepare(session.actor, command_id, "grant.create", [
+            draft_id, sharing.project_id, assistant.id, 1, fields, 30, 2, "deny",
+        ])
+        receipt = tx.execute("UPDATE command_receipts SET input_digest = %s WHERE command_id = %s RETURNING *",
+                             (legacy_command.digest, command_id)).fetchone()
+        tx.execute("UPDATE private_grants SET fields = %s WHERE id = %s", (fields, receipt["result_id"]))
+
+    assert sharing.grant(draft_id, fields=fields, decision="deny", command_id=command_id).status_code == 303
+    assert sharing.grant(draft_id, fields=["checks"], decision="deny", command_id=command_id).status_code == 409
+    assert sharing.grant(draft_id, fields=[], decision="deny", command_id=command_id).status_code == 409
+    with sharing.transaction() as tx:
+        assert tx.execute("SELECT * FROM command_receipts WHERE command_id = %s", (command_id,)).fetchone() == receipt
+        assert tx.execute("SELECT id, fields FROM private_grants").fetchall() == [
+            {"id": receipt["result_id"], "fields": fields},
+        ]
+
+
 def test_preview_expires_when_membership_is_replaced(sharing):
     draft_id = sharing.create("lin")
     preview = sharing.preview(draft_id)
