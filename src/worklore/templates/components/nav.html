@@ -21,14 +21,16 @@
 <details class="wl-menu wl-org-switcher">
   {%- if shell.org %}
   {%- set cur_role = ORG_ROLES.get(shell.org.role, shell.org.role) -%}
-  <summary class="wl-org-switcher__summary" data-org-switcher title="{{ shell.org.name }} · {{ cur_role }}">
+  {%- set short_id = shell.org.id[:8] if shell.org.disambiguate else none -%}
+  <summary class="wl-org-switcher__summary" data-org-switcher title="{{ shell.org.name }}{% if short_id %} · {{ short_id }}{% endif %} · {{ cur_role }}">
     <span class="wl-org-switcher__name wl-truncate">{{ shell.org.name }}</span>
+    {% if short_id %}<span class="wl-org-switcher__id">{{ short_id }}</span>{% endif %}
     <span class="wl-org-switcher__role">{{ cur_role }}</span>
     <svg class="wl-icon wl-org-switcher__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
   </summary>
   {%- else %}
-  <summary class="wl-org-switcher__summary wl-org-switcher__summary--empty" data-org-switcher title="还没有组织">
-    <span class="wl-org-switcher__name wl-truncate">还没有组织</span>
+  <summary class="wl-org-switcher__summary wl-org-switcher__summary--empty" data-org-switcher>
+    <span class="wl-org-switcher__name wl-truncate">{{ '选择组织' if shell.orgs else '还没有组织' }}</span>
     <svg class="wl-icon wl-org-switcher__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
   </summary>
   {%- endif %}
@@ -44,6 +46,7 @@
       {%- set o_status = ORG_STATUSES.get(o.status, o.status) -%}
       <button type="submit" class="wl-menu__item wl-org-option{% if shell.org and o.id == shell.org.id %} is-current{% endif %}" name="org_id" value="{{ o.id }}" data-org-name="{{ o.name }}" title="{{ o.name }}"{% if o.status != 'active' %} disabled{% endif %}>
         <span class="wl-org-option__name wl-truncate">{{ o.name }}</span>
+        {% if o.disambiguate %}<span class="wl-org-option__meta">{{ o.id[:8] }}</span>{% endif %}
         <span class="wl-org-option__meta">{{ o_role }}{% if o.status != 'active' %} · {{ o_status }}{% endif %}</span>
         {%- if o.pending %}
         <span class="wl-pending-dot" aria-label="有待决定事项" title="有待决定事项"></span>
@@ -54,13 +57,13 @@
     <div class="wl-menu__sep" role="separator"></div>
     {%- endif %}
     {%- if not shell.org or 'org.create' in shell.entries %}
-    <a class="wl-menu__item" href="/organizations/new">
+    <a class="wl-menu__item" href="/organizations">
       <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#plus"></use></svg>
-      <span>创建组织</span>
+      <span>{{ '选择或创建组织' if shell.orgs else '创建组织' }}</span>
     </a>
     {%- endif %}
     {%- if not shell.org or 'org.join' in shell.entries %}
-    <a class="wl-menu__item" href="/join">
+    <a class="wl-menu__item" href="/invitations/accept">
       <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#external"></use></svg>
       <span>输入邀请码</span>
     </a>
@@ -210,12 +213,18 @@
       {%- endif %}
     </div>
 
-    {%- set has_org_nav = ('org.members' in shell.entries) or ('org.agents' in shell.entries) or ('org.settings' in shell.entries) -%}
+    {%- set has_org_nav = ('org.members' in shell.entries) or ('org.agents' in shell.entries) or ('org.settings' in shell.entries) or ('org.invitations' in shell.entries) -%}
     {%- if has_org_nav %}
     <div class="wl-nav-group">
       <div class="wl-nav-group__head">
         <span class="wl-nav-group__title">组织</span>
       </div>
+      {%- if 'org.invitations' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'org.invitations' %} is-current{% endif %}" href="/invitations"{% if shell.current == 'org.invitations' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#users"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">邀请成员</span>
+      </a>
+      {%- endif %}
       {%- if 'org.members' in shell.entries %}
       <a class="wl-nav-item{% if shell.current == 'org.members' %} is-current{% endif %}" href="/org/members"{% if shell.current == 'org.members' %} aria-current="page"{% endif %}>
         <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#users"></use></svg>
@@ -238,7 +247,20 @@
     {%- endif %}
   </div>
   {%- else %}
-  <div class="wl-sidebar__body"></div>
+  <div class="wl-sidebar__body">
+    {% if 'account' in shell.entries %}
+    <div class="wl-nav-group">
+      <a class="wl-nav-item{% if shell.current == 'organizations' %} is-current{% endif %}" href="/organizations"{% if shell.current == 'organizations' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#users"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">我的组织</span>
+      </a>
+      <a class="wl-nav-item{% if shell.current == 'account' %} is-current{% endif %}" href="/account"{% if shell.current == 'account' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#settings"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">账号设置</span>
+      </a>
+    </div>
+    {% endif %}
+  </div>
   {%- endif %}
 
   <div class="wl-sidebar__footer">

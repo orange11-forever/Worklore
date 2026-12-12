@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "components/forms.html" import command_fields %}
+{% from "components/forms.html" import account_fields %}
 {% from "components/feedback.html" import banner, empty_state %}
 {% from "components/status.html" import status_chip %}
 {% from "components/evidence.html" import field_preview %}
@@ -64,7 +64,7 @@
     <p class="wl-muted">接收项目 <strong>{{ preview.project_name }} · @{{ preview.project_slug }}</strong></p>
     {{ field_preview(preview_items) }}
     <form class="wl-actions" action="/shares" method="post">
-      {{ command_fields(session.csrf_token, draft.version, preview.command_id) }}
+      {{ account_fields(shell, preview.command_id, draft.version) }}
       <input type="hidden" name="draft_id" value="{{ draft.id }}">
       <input type="hidden" name="project_id" value="{{ preview.project_id }}">
       <input type="hidden" name="preview_token" value="{{ preview.token }}">
@@ -125,7 +125,7 @@
         <h2 id="grant-title">委托个人助理</h2>
         {% if assistants %}
         <form class="wl-form" action="/grants" method="post">
-          {{ command_fields(session.csrf_token, draft.version, uuid4()) }}
+          {{ account_fields(shell, uuid4(), draft.version) }}
           <input type="hidden" name="draft_id" value="{{ draft.id }}">
           <p class="wl-muted">允许规则只开放所选字段。拒绝规则阻止助理在该项目中读取整份草稿。项目分享需本人另行确认。</p>
           <div class="wl-field">
@@ -192,7 +192,7 @@
             </p>
             {% if not grant.revoked_at and not grant.expired %}
             <form class="wl-actions" action="/grants/{{ grant.id }}/revoke" method="post">
-              {{ command_fields(session.csrf_token, grant.version, uuid4()) }}
+              {{ account_fields(shell, uuid4(), grant.version) }}
               {% if grant.decision == 'deny' %}
               <button class="wl-btn wl-btn--secondary" type="submit" data-write>解除拒绝</button>
               <span class="wl-muted">解除或到期后，仍有效的允许规则可能恢复。若要持续阻止读取，请先撤销允许规则。</span>
@@ -212,7 +212,7 @@
       <section class="wl-panel" id="create-draft" aria-labelledby="create-title">
         <h2 id="create-title">新建草稿</h2>
         <form class="wl-form" action="/drafts" method="post">
-          {{ command_fields(session.csrf_token, 1, uuid4()) }}
+          {{ account_fields(shell, uuid4(), 1) }}
           {% for key, label in labels.items() %}
           <div class="wl-field">
             <label for="draft-{{ key }}">{{ label }}</label>

@@ -1,0 +1,40 @@
+{% extends "auth.html" %}
+
+{% block title %}注册账号 · Worklore{% endblock %}
+
+{% block main %}
+<section class="wl-auth-form" aria-labelledby="register-title">
+  <h1 id="register-title">注册账号</h1>
+  {% if enabled %}
+  <p class="wl-muted">一个账号可以加入多个组织。注册后，你可以创建组织或输入邀请码。</p>
+  <form action="/accounts" method="post" class="wl-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="command_id" value="{{ command_id }}">
+    <div class="wl-field">
+      <label for="username">用户名</label>
+      <input id="username" class="wl-input" name="username" value="{{ username }}" autocomplete="username"
+             autocapitalize="none" spellcheck="false" maxlength="64" aria-describedby="username-help" required>
+      <p id="username-help" class="wl-muted">用于登录，不区分大小写，不能包含空格。</p>
+    </div>
+    <div class="wl-field">
+      <label for="display-name">展示名</label>
+      <input id="display-name" class="wl-input" name="display_name" value="{{ display_name }}"
+             autocomplete="nickname" maxlength="64" aria-describedby="display-help" required>
+      <p id="display-help" class="wl-muted">同事看到的名字，可以重名，随时可改。</p>
+    </div>
+    <div class="wl-field">
+      <label for="password">密码</label>
+      <input id="password" class="wl-input" name="password" type="password" autocomplete="new-password"
+             minlength="12" maxlength="1024" aria-describedby="password-help" required>
+      <p id="password-help" class="wl-muted">至少 12 个字符。</p>
+    </div>
+    {% if error %}<p class="wl-error" role="alert">{{ error }}</p>{% endif %}
+    <button class="wl-btn wl-btn--primary" type="submit">创建账号</button>
+  </form>
+  <p class="wl-muted">已有账号？ <a href="/">返回登录</a></p>
+  {% else %}
+  <p class="wl-muted" role="alert">当前工作空间未开放注册。</p>
+  <a href="/">返回登录</a>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,5 +1,8 @@
+from secrets import token_urlsafe
 from uuid import uuid4
 
+import pytest
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 
@@ -112,8 +115,9 @@ def test_admin_audit_preserves_authorization_after_revocation(case):
     with case.app.state.transaction() as tx:
         actor = tx.execute(
             """
-            UPDATE actors SET is_admin = false, version = version + 1
-            WHERE slug = 'lin' AND org_id = %s RETURNING id
+            UPDATE org_memberships SET role = 'member', version = version + 1
+            WHERE account_id = (SELECT id FROM accounts WHERE login_key = 'lin')
+              AND org_id = %s RETURNING actor_id AS id
             """,
             (project["org_id"],),
         ).fetchone()
@@ -122,7 +126,8 @@ def test_admin_audit_preserves_authorization_after_revocation(case):
     with case.app.state.transaction() as tx:
         audit = tx.execute(
             """
-            SELECT actor_id, org_id, authorization_role, authorization_actor_version, result_version
+            SELECT actor_id, org_id, authorization_role, authorization_actor_version,
+                   authorization_membership_version, result_version
             FROM identity_commands WHERE command_id = %s
             """,
             (command_id,),
@@ -130,7 +135,130 @@ def test_admin_audit_preserves_authorization_after_revocation(case):
         assert audit == {
             "actor_id": actor["id"],
             "org_id": project["org_id"],
-            "authorization_role": "organization_admin",
+            "authorization_role": "owner",
             "authorization_actor_version": 1,
+            "authorization_membership_version": 1,
             "result_version": 2,
         }
+
+
+def test_account_sessions_resolve_only_live_memberships(fresh_dsn):
+    from worklore.db import transaction
+    from worklore.identity import session
+    from worklore.identity.accounts import (
+        add_member,
+        authenticate,
+        create_account,
+        resolve_member,
+    )
+
+    password = token_urlsafe(20)
+    with transaction(fresh_dsn) as tx:
+        account = create_account(tx, " Ｓtraße ", "林悦", password)
+        assert authenticate(tx, "STRASSE", password) == account
+        assert authenticate(tx, "STRASSE", password + "!") is None
+        with pytest.raises(HTTPException) as duplicate:
+            create_account(tx, "strasse", "其他人", password)
+        assert duplicate.value.status_code == 409
+        token = session.open_session(tx, "strasse", password, None)
+        initial = session.find_account_session(tx, token)
+        assert initial.account_id == account and initial.actor is None
+        assert session.find_session(tx, token) is None
+        org = tx.execute("INSERT INTO organizations (slug, name) VALUES ('team', '原组') RETURNING id").fetchone()["id"]
+        membership = add_member(tx, account, org, "member")
+        assert add_member(tx, account, org, "admin") == membership
+        actor = resolve_member(tx, account, org)
+        selected = session.open_session(tx, "strasse", password, token)
+        assert session.find_account_session(tx, token) is None
+        current = session.find_session(tx, selected)
+        assert current.actor == actor and current.role == "member"
+        assert session.find_session_by_id(tx, current.session_id) == current
+        second = tx.execute("INSERT INTO organizations (slug, name) VALUES ('new', '新组') RETURNING id").fetchone()["id"]
+        add_member(tx, account, second, "owner")
+        multi = session.open_session(tx, "strasse", password, None)
+        assert session.find_account_session(tx, multi).actor is None
+        assert session.find_session(tx, selected).actor == actor
+        tx.execute("UPDATE org_memberships SET status = 'suspended' WHERE id = %s", (membership,))
+        with pytest.raises(HTTPException):
+            resolve_member(tx, account, org)
+        with pytest.raises(HTTPException):
+            add_member(tx, account, org, "member")
+        assert session.find_session(tx, selected) is None
+        assert session.find_account_session(tx, selected).actor is None
+        tx.execute("UPDATE org_memberships SET status = 'removed' WHERE id = %s", (membership,))
+        assert add_member(tx, account, org, "member") != membership
+        assert resolve_member(tx, account, org).id != actor.id
+        assert session.find_session(tx, selected) is None
+        tx.execute("UPDATE accounts SET enabled = false WHERE id = %s", (account,))
+        assert session.find_account_session(tx, multi) is None
+        assert authenticate(tx, "STRASSE", password) is None
+
+
+def test_stale_context_precedes_csrf(fresh_dsn):
+    from worklore.db import transaction
+    from worklore.identity.accounts import create_account
+    from worklore.identity.session import check_write, open_session
+
+    with transaction(fresh_dsn) as tx:
+        password = token_urlsafe(24)
+        create_account(tx, "person", "新成员", password)
+        token = open_session(tx, "person", password, None)
+        request = Request({"type": "http", "headers": [(b"cookie", f"worklore_session={token}".encode())]})
+        request.state.context_version = 99
+        with pytest.raises(HTTPException) as stale:
+            check_write(tx, request, "invalid", lock=True)
+        assert stale.value.status_code == 409
+
+
+def test_seed_refuses_to_take_over_real_accounts_or_organizations(fresh_dsn):
+    from worklore.db import transaction
+    from worklore.identity.accounts import authenticate, create_account
+    from worklore.identity.pilot import seed_pilot
+
+    with transaction(fresh_dsn) as tx:
+        password = token_urlsafe(24)
+        existing = create_account(tx, "Ｃhen", "真实账号", password)
+        with pytest.raises(ValueError):
+            seed_pilot(tx, token_urlsafe(24), token_urlsafe(24))
+        assert tx.execute("SELECT id FROM organizations").fetchone() is None
+        assert tx.execute("SELECT id FROM accounts").fetchall() == [{"id": existing}]
+        assert authenticate(tx, "chen", password) == existing
+        tx.execute("INSERT INTO organizations (slug, name) VALUES ('pilot', '真实团队')")
+        assert not seed_pilot(tx, token_urlsafe(24), token_urlsafe(24))
+        assert tx.execute("SELECT name FROM organizations").fetchall() == [{"name": "真实团队"}]
+        assert tx.execute("SELECT id FROM org_memberships").fetchone() is None
+
+
+def test_seed_keeps_the_callers_transaction(fresh_dsn):
+    from worklore.db import transaction
+    from worklore.identity.pilot import seed_pilot
+
+    with transaction(fresh_dsn) as tx:
+        assert seed_pilot(tx, token_urlsafe(24), token_urlsafe(24))
+        tx.rollback()
+        assert tx.execute("SELECT id FROM organizations").fetchone() is None
+        assert tx.execute("SELECT id FROM accounts").fetchone() is None
+
+
+def test_cached_admin_grant_cannot_outlive_membership(fresh_dsn):
+    from worklore.db import transaction
+    from worklore.identity.admin import apply_admin_command
+    from worklore.identity.pilot import seed_pilot
+    from worklore.identity.session import find_session, open_session
+
+    password = token_urlsafe(24)
+    with transaction(fresh_dsn) as tx:
+        seed_pilot(tx, token_urlsafe(24), password)
+        tx.execute("UPDATE org_memberships SET role = 'admin', version = 2 WHERE role = 'member'")
+        session = find_session(tx, open_session(tx, "chen", password, None))
+        project = tx.execute("SELECT id FROM projects").fetchone()["id"]
+        command = {"target_id": project, "expected_version": 1, "tool_call_limit": 10, "command_id": uuid4()}
+        apply_admin_command(tx, session, **command)
+        assert tx.execute(
+            "SELECT authorization_role, authorization_membership_version FROM identity_commands"
+        ).fetchone() == {"authorization_role": "admin", "authorization_membership_version": 2}
+    with transaction(fresh_dsn) as tx:
+        tx.execute("UPDATE org_memberships SET role = 'member', version = 3 WHERE role = 'admin'")
+        with pytest.raises(HTTPException) as denied:
+            apply_admin_command(tx, session, **command)
+        assert denied.value.status_code == 403

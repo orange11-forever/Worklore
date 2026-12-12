@@ -18,7 +18,7 @@ def read_password(label: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="worklore", description="Worklore 试点工作空间")
+    parser = argparse.ArgumentParser(prog="worklore", description="Worklore 智能组织协作平台，支持多组织工作空间、个人委托与项目分享")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="执行 PostgreSQL 数据库迁移")
     commands.add_parser("seed-pilot", help="交互创建试点组织与账号")
@@ -37,7 +37,7 @@ def main() -> None:
                 raise ValueError("两个试点账号须使用不同密码")
             with transaction() as tx:
                 created = seed_pilot(tx, lin_password, chen_password)
-            print("已创建试点组织、账号和项目。" if created else "试点已初始化，保留现有设置。")
+            print("已创建试点组织、账号和项目。" if created else "已有标识为 pilot 的组织，未修改现有数据。")
         else:
             uvicorn.run("worklore.app:create_app", factory=True, host="127.0.0.1", port=args.port)
     except (ValueError, RuntimeError, psycopg.Error) as exc:

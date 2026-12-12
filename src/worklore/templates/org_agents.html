@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "components/identity.html" import nameplate %}
 {% from "components/status.html" import status_chip %}
-{% from "components/forms.html" import command_fields %}
+{% from "components/forms.html" import account_fields %}
 {% from "components/feedback.html" import empty_state %}
 
 {% block title %}智能体 · Worklore{% endblock %}
@@ -37,7 +37,7 @@
         <td>
           {% if agent.enabled %}
           <form action="/agents/{{ agent.id }}/disable" method="post">
-            {{ command_fields(shell.csrf_token, agent.version, uuid4()) }}
+            {{ account_fields(shell, uuid4(), agent.version) }}
             <button class="wl-btn wl-btn--secondary" type="submit" aria-label="停用{{ agent.display_name }}" data-write>停用</button>
           </form>
           {% else %}

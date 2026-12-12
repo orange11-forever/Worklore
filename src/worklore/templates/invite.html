@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/feedback.html" import banner, empty_state %}
+{% from "components/status.html" import status_chip %}
+
+{% block title %}邀请成员 · {{ shell.org.name }} · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<span>{{ shell.org.name }}</span>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">邀请成员</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>邀请成员</h1>
+    <p class="wl-muted">新成员加入「{{ shell.org.name }}」后获得普通成员身份。项目访问权限需另行分配。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  {% if error %}{{ banner("bad", error) }}{% endif %}
+  {% if issued %}
+  <section class="wl-panel" aria-labelledby="issued-title">
+    <h2 id="issued-title">邀请码已生成 <span class="wl-muted">· 记录 #{{ issued.id.hex[:8] }}</span></h2>
+    <div class="wl-field">
+      <label for="invite-token">请现在复制并私下发给受邀人。离开后将无法再次查看。</label>
+      <input class="wl-input" id="invite-token" value="{{ issued.token }}" readonly autocomplete="off" spellcheck="false">
+    </div>
+    <div class="wl-actions">
+      <button class="wl-btn wl-btn--primary" type="button" data-copy-target="invite-token">复制邀请码</button>
+      <a class="wl-btn wl-btn--secondary" href="/invitations">完成</a>
+    </div>
+  </section>
+  {% elif replay %}
+  {{ banner("warn", "已生成过此邀请码，无法再次查看。若未保存，请先撤回邀请 #" ~ replay.hex[:8] ~ "，再生成新码。") }}
+  {% endif %}
+  <section class="wl-panel" aria-labelledby="create-title">
+    <h2 id="create-title">生成邀请码</h2>
+    <form class="wl-form" method="post" action="/invitations">
+      {{ account_fields(shell, uuid4(), 1) }}
+      <div class="wl-field">
+        <label for="target-login">指定用户名（选填）</label>
+        <input class="wl-input" id="target-login" name="target_login" maxlength="64"
+               autocomplete="off" placeholder="仅限该账号领取" aria-describedby="target-hint">
+        <p class="wl-muted" id="target-hint">留空时，任何持码人都能领取。尚未注册的同事可先注册，再登录领取。</p>
+      </div>
+      <div class="wl-actions">
+        <button class="wl-btn wl-btn--primary" type="submit" data-write>生成邀请码</button>
+        <span class="wl-muted">48 小时内有效，仅可领取一次。</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="wl-panel" aria-labelledby="history-title">
+    <h2 id="history-title">邀请记录</h2>
+    {% if invitations %}
+    <div class="wl-stack">
+      {% for invite in invitations %}
+      <article class="wl-grant-row">
+        <div class="wl-grant-row__head">
+          <h3>{% if invite.target_login %}@{{ invite.target_login }}{% else %}不限账号{% endif %} <span class="wl-muted">· #{{ invite.id.hex[:8] }}</span></h3>
+          {% if invite.accepted_at %}
+          {{ status_chip("ok", "已领取") }}
+          {% elif invite.revoked_at %}
+          {{ status_chip("neutral", "已撤回") }}
+          {% elif invite.expired %}
+          {{ status_chip("neutral", "已过期") }}
+          {% else %}
+          {{ status_chip("warn", "待领取") }}
+          {% endif %}
+        </div>
+        <p class="wl-muted">
+          {{ invite.issuer }} 发出 · {{ invite.created_at.strftime('%Y-%m-%d %H:%M') }}（北京时间）
+          {% if invite.accepted_at %}
+          · @{{ invite.accepted_login }} 已领取
+          {% elif not invite.revoked_at %}
+          · {{ invite.expires_at.strftime('%Y-%m-%d %H:%M') }} 到期
+          {% endif %}
+        </p>
+        {% if not invite.accepted_at and not invite.revoked_at and not invite.expired %}
+        <form class="wl-actions" method="post" action="/invitations/{{ invite.id }}/revoke">
+          {{ account_fields(shell, uuid4(), invite.version) }}
+          <button class="wl-btn wl-btn--secondary" type="submit" data-write>撤回邀请</button>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    {{ empty_state("暂未发出邀请") }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

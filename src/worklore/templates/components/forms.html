@@ -6,10 +6,17 @@
   'org_agent': '组织智能体',
 } %}
 
-{% macro command_fields(csrf_token, version, command_id) -%}
+{% macro command_fields(csrf_token, version, command_id, context_version=none) -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% if context_version is not none %}<input type="hidden" name="context_version" value="{{ context_version }}">{% endif %}
+{% if version is not none %}
 <input type="hidden" name="expected_version" value="{{ version }}">
+{% endif %}
 <input type="hidden" name="command_id" value="{{ command_id }}">
+{%- endmacro %}
+
+{% macro account_fields(shell, command_id, expected_version=none) -%}
+{{ command_fields(shell.csrf_token, expected_version, command_id, shell.context_version) }}
 {%- endmacro %}
 
 {% macro member_picker(name, candidates, selected=None, search_url=None) -%}

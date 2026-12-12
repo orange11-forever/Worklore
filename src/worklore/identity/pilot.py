@@ -1,8 +1,24 @@
+from fastapi import HTTPException
+
 from worklore.db import Tx
-from worklore.identity.session import hash_password
+from worklore.identity.accounts import add_member, create_account, resolve_member
 
 
 def seed_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
+    # The initial read also starts the caller's transaction. The nested block
+    # must be a savepoint so a login conflict cannot leave a partial sample.
+    if tx.execute("SELECT 1 FROM organizations WHERE slug = 'pilot'").fetchone():
+        return False
+    try:
+        with tx.transaction():
+            return _create_pilot(tx, lin_password, chen_password)
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            raise ValueError("试点用户名已被使用，未创建试点组织或修改已有账号") from None
+        raise ValueError(exc.detail) from None
+
+
+def _create_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
     org = tx.execute(
         """
         INSERT INTO organizations (slug, name) VALUES ('pilot', '试点团队')
@@ -19,21 +35,17 @@ def seed_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
     ]
     members = []
     for slug, name, password, role, assistant_slug, assistant_name in humans:
-        human = tx.execute(
-            """
-            INSERT INTO actors (org_id, kind, slug, display_name, password_hash, is_admin)
-            VALUES (%s, 'human', %s, %s, %s, %s) RETURNING id
-            """,
-            (org_id, slug, name, hash_password(password), role == "owner"),
-        ).fetchone()
+        account = create_account(tx, slug, name, password)
+        add_member(tx, account, org_id, "owner" if role == "owner" else "member", slug=slug)
+        human = resolve_member(tx, account, org_id)
         tx.execute(
             """
             INSERT INTO actors (org_id, kind, slug, display_name, owner_id)
             VALUES (%s, 'personal', %s, %s, %s)
             """,
-            (org_id, assistant_slug, assistant_name, human["id"]),
+            (org_id, assistant_slug, assistant_name, human.id),
         )
-        members.append((human["id"], role))
+        members.append((human.id, role))
 
     for slug, name in [
         ("coordinator", "项目协调智能体"),

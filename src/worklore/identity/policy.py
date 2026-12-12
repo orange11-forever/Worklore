@@ -48,15 +48,34 @@ def project_scope(tx: Tx, org_id: UUID, owner_id: UUID, project_id: UUID):
     return row
 
 
+def _lock_owner_account(tx: Tx, org_id: UUID, owner_id: UUID) -> UUID:
+    # Profile writes lock the account before updating actors. Lock only the
+    # account here, then recheck its membership under the draft query's locks.
+    row = tx.execute(
+        """SELECT c.id FROM accounts c JOIN org_memberships m ON m.account_id = c.id
+           WHERE m.org_id = %s AND m.actor_id = %s AND m.status = 'active' AND c.enabled
+           FOR SHARE OF c""",
+        (org_id, owner_id),
+    ).fetchone()
+    if row is None:
+        raise PolicyDenied("draft_unavailable", missing=True)
+    return row["id"]
+
+
 def owned_draft(tx: Tx, owner: Actor, draft_id: UUID, *, exclusive: bool = False):
+    if owner.kind != "human":
+        raise PolicyDenied("draft_unavailable", missing=True)
+    account_id = _lock_owner_account(tx, owner.org_id, owner.id)
     draft_lock = "NO KEY UPDATE" if exclusive else "SHARE"
     draft = tx.execute(
         f"""SELECT d.* FROM private_drafts AS d
            JOIN actors AS a ON a.id = d.owner_id AND a.org_id = d.org_id
+           JOIN org_memberships m ON m.actor_id = a.id AND m.org_id = a.org_id
            WHERE d.id = %s AND d.org_id = %s AND d.owner_id = %s
-             AND a.kind = 'human' AND a.enabled FOR {draft_lock} OF d FOR SHARE OF a""",
-        (draft_id, owner.org_id, owner.id),
-    ).fetchone() if owner.kind == "human" else None
+             AND a.kind = 'human' AND a.enabled AND m.status = 'active' AND m.account_id = %s
+           FOR {draft_lock} OF d FOR SHARE OF a, m""",
+        (draft_id, owner.org_id, owner.id, account_id),
+    ).fetchone()
     if draft is None:
         raise PolicyDenied("draft_unavailable", missing=True)
     return draft
@@ -85,15 +104,17 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
     if (command_id is None) != (expected_version is None):
         raise HTTPException(422, "重试读取时请同时提供操作编号和草稿版本")
 
+    account_id = _lock_owner_account(tx, actor.org_id, actor.owner_id)
     draft = tx.execute(
         """SELECT d.version FROM private_drafts AS d
            JOIN actors AS owner ON owner.id = d.owner_id AND owner.org_id = d.org_id
+           JOIN org_memberships m ON m.actor_id = owner.id AND m.org_id = owner.org_id
            JOIN actors AS assistant ON assistant.owner_id = owner.id AND assistant.org_id = owner.org_id
            WHERE d.id = %s AND d.org_id = %s AND d.owner_id = %s
-             AND owner.kind = 'human' AND owner.enabled
+             AND owner.kind = 'human' AND owner.enabled AND m.status = 'active' AND m.account_id = %s
              AND assistant.id = %s AND assistant.kind = 'personal' AND assistant.enabled
-           FOR NO KEY UPDATE OF d FOR SHARE OF owner, assistant""",
-        (resource_id, actor.org_id, actor.owner_id, actor.id),
+           FOR NO KEY UPDATE OF d FOR SHARE OF owner, assistant, m""",
+        (resource_id, actor.org_id, actor.owner_id, account_id, actor.id),
     ).fetchone()
     if draft is None:
         raise PolicyDenied("draft_unavailable", missing=True)
