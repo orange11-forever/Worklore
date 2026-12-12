@@ -177,7 +177,7 @@ def register_invitation_routes(app: FastAPI, templates: Jinja2Templates) -> None
     @app.post("/invitations")
     def issue(
         request: Request, command_id: Annotated[UUID, Form()],
-        context_version: Annotated[int, Form(ge=1)],
+        context_version: Annotated[int, Form(ge=1)], expected_version: Annotated[int, Form(ge=1)],
         target_login: Annotated[str, Form(max_length=64)] = "",
         csrf_token: Annotated[str | None, Form()] = None,
     ):
@@ -185,10 +185,11 @@ def register_invitation_routes(app: FastAPI, templates: Jinja2Templates) -> None
             session = check_write(tx, request, csrf_token, lock=True)
             authority = _authority(session)
             key = normalize_login(target_login)
-            command = Command.prepare(session.actor, command_id, "issue_invite", [key])
+            command = Command.prepare(session.actor, command_id, "issue_invite", [expected_version, key])
             previous = command.replay(tx)
             if previous:
                 return invitations_page(tx, request, session, replay=previous)
+            expect_version(1, expected_version)
             target = None
             if key:
                 account = tx.execute(

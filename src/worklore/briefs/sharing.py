@@ -235,10 +235,10 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                      checks: Annotated[str, Form(max_length=4000)] = "",
                      technical_agreement: Annotated[str, Form(max_length=4000)] = "",
                      private_note: Annotated[str, Form(max_length=4000)] = "", csrf_token: Csrf = None):
-        if not goal.strip():
-            raise HTTPException(422, "请填写草稿目标")
         with app.state.transaction() as tx:
             session = check_write(tx, request, csrf_token, lock=True)
+            if not goal.strip():
+                raise HTTPException(422, "请填写草稿目标")
             actor = session.actor
             values = [goal, checks, technical_agreement, private_note]
             command = Command.prepare(actor, command_id, "draft.create", [expected_version, values])

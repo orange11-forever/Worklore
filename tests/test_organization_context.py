@@ -87,6 +87,11 @@ def test_stale_tab_cannot_cross_write(case):
     assert selected(original) != second
     draft = {"command_id": str(uuid4()), "expected_version": 1, "goal": "不要写入新组织"}
     assert post(client, "/drafts", old, **draft).status_code == 409
+    assert post(client, "/drafts", old, **(draft | {"goal": " "})).status_code == 409
+    assert post(client, "/drafts", current, **(draft | {"goal": " "})).status_code == 422
+    profile = {"command_id": str(uuid4()), "expected_version": 1, "display_name": " "}
+    assert post(client, "/account/profile", old, **profile).status_code == 409
+    assert post(client, "/account/profile", current, **profile).status_code == 422
     assert post(client, "/drafts", current, csrf_token="invalid", **draft).status_code == 403
     assert post(client, "/session/organization", old, org_id=selected(original)).status_code == 409
     assert post(client, "/organizations", old, name="失效请求", command_id=str(uuid4())).status_code == 409

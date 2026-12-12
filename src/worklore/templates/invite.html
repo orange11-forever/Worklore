@@ -37,7 +37,7 @@
   <section class="wl-panel" aria-labelledby="create-title">
     <h2 id="create-title">生成邀请码</h2>
     <form class="wl-form" method="post" action="/invitations">
-      {{ account_fields(shell, uuid4()) }}
+      {{ account_fields(shell, uuid4(), 1) }}
       <div class="wl-field">
         <label for="target-login">指定用户名（选填）</label>
         <input class="wl-input" id="target-login" name="target_login" maxlength="64"

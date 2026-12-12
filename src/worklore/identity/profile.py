@@ -215,10 +215,12 @@ def register_account_routes(app: FastAPI, templates: Jinja2Templates, cookie_opt
         request: Request, command_id: CommandID, context_version: Version, expected_version: Version,
         display_name: Annotated[str, Form(max_length=64)], csrf_token: Csrf = None,
     ):
-        name = validate_display_name(display_name)
         with app.state.transaction() as tx:
-            session = _profile_command(tx, request, csrf_token, command_id, "profile", [expected_version, name])
+            session = _profile_command(
+                tx, request, csrf_token, command_id, "profile", [expected_version, display_name.strip()],
+            )
             if session:
+                name = validate_display_name(display_name)
                 updated = tx.execute(
                     """UPDATE accounts SET display_name = %s, profile_version = profile_version + 1
                        WHERE id = %s AND profile_version = %s RETURNING id""",

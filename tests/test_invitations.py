@@ -38,6 +38,7 @@ def test_invite_once(case, caplog):
     owner = case.clients["lin"]
     page = owner.get("/invitations")
     fields = form_fields(page, "/invitations")
+    assert fields.get("expected_version") == "1"
     issued = owner.post("/invitations", data=fields)
     assert issued.status_code == 200
     assert issued.headers["cache-control"] == "no-store"
@@ -48,6 +49,7 @@ def test_invite_once(case, caplog):
     replay = owner.post("/invitations", data=fields)
     assert replay.status_code == 200
     assert 'id="invite-token"' not in replay.text and token not in replay.text
+    assert owner.post("/invitations", data=fields | {"expected_version": 2}).status_code == 409
     assert owner.post("/invitations", data=fields | {"target_login": "chen"}).status_code == 409
     with case.app.state.transaction() as tx:
         [row] = tx.execute("SELECT * FROM invitations").fetchall()
@@ -65,6 +67,21 @@ def test_invite_once(case, caplog):
     assert token not in caplog.text
 
 
+def test_issue_invite_requires_initial_version(case):
+    assert case.login("lin").status_code == 303
+    owner = case.clients["lin"]
+    path = "/invitations"
+    fields = form_fields(owner.get(path), path)
+    wrong = fields | {"expected_version": 2}
+    assert owner.post(path, data=wrong | {"csrf_token": "invalid"}).status_code == 403
+    assert owner.post(path, data=wrong).status_code == 409
+    fields.pop("expected_version", None)
+    assert owner.post(path, data=fields).status_code == 422
+    with case.app.state.transaction() as tx:
+        assert not tx.execute("SELECT 1 FROM invitations").fetchone()
+        assert not tx.execute("SELECT 1 FROM command_receipts").fetchone()
+
+
 def test_admin_and_member_http(case):
     assert case.login("lin").status_code == 303
     assert case.login("chen").status_code == 303
@@ -72,7 +89,8 @@ def test_admin_and_member_http(case):
     member = case.clients["chen"]
     assert member.get("/invitations").status_code == 404
     unauthorized = form_fields(member.get("/invitations/accept"), "/invitations/accept")
-    assert member.post("/invitations", data=unauthorized).status_code == 403
+    for version in (1, 2):
+        assert member.post("/invitations", data=unauthorized | {"expected_version": version}).status_code == 403
     issue = form_fields(owner.get("/invitations"), "/invitations")
     assert owner.post("/invitations", data=issue | {"csrf_token": "x"}).status_code == 403
     missing = owner.post(

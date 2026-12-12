@@ -39,3 +39,4 @@ packages = ["src/worklore"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: requires an explicitly configured external pilot environment"]
