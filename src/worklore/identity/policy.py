@@ -1,8 +1,11 @@
-from uuid import UUID
+import json
+from hashlib import sha256
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
 from worklore.db import Tx
+from worklore.identity.commands import Command, expect_version
 from worklore.identity.session import Actor
 
 
@@ -60,13 +63,15 @@ def owned_draft(tx: Tx, owner: Actor, draft_id: UUID, *, exclusive: bool = False
     return draft
 
 
-def authorize(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: UUID) -> UUID:
-    """Reserve one call for a personal assistant under the draft preparation policy."""
+def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: UUID,
+                    command_id: UUID | None, expected_version: int | None) -> tuple[UUID, dict[str, str]]:
     if action != DRAFT_READ or actor.kind != "personal" or actor.owner_id is None:
         raise PolicyDenied("action_unavailable")
+    if (command_id is None) != (expected_version is None):
+        raise HTTPException(422, "重试读取时请同时提供操作编号和草稿版本")
 
     draft = tx.execute(
-        """SELECT d.id FROM private_drafts AS d
+        """SELECT d.version FROM private_drafts AS d
            JOIN actors AS owner ON owner.id = d.owner_id AND owner.org_id = d.org_id
            JOIN actors AS assistant ON assistant.owner_id = owner.id AND assistant.org_id = owner.org_id
            WHERE d.id = %s AND d.org_id = %s AND d.owner_id = %s
@@ -77,10 +82,14 @@ def authorize(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: 
     ).fetchone()
     if draft is None:
         raise PolicyDenied("draft_unavailable", missing=True)
+    version = draft["version"] if expected_version is None else expected_version
+    command = Command.prepare(actor, command_id or uuid4(), action, [resource_id, project_id, version])
+    receipt = command.receipt(tx)
     project = project_scope(tx, actor.org_id, actor.owner_id, project_id)
+    expect_version(draft["version"], version)
 
     grants = tx.execute(
-        """SELECT id, decision, used_calls, call_limit,
+        """SELECT id, version, decision, used_calls, call_limit,
                   revoked_at IS NULL AND expires_at > clock_timestamp() AS active
            FROM private_grants WHERE draft_id = %s AND assistant_id = %s AND project_id = %s
              AND action = %s AND purpose = %s AND tool = %s
@@ -89,31 +98,62 @@ def authorize(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: 
     ).fetchall()
     if any(grant["active"] and grant["decision"] == "deny" for grant in grants):
         raise PolicyDenied("explicit_denial")
-    if sum(grant["used_calls"] for grant in grants) >= project["tool_call_limit"]:
-        raise PolicyDenied("project_budget_exhausted")
     # The latest allowance defines the scope even after it expires, runs out, or is revoked.
     grant = next((item for item in grants if item["decision"] == "allow"), None)
-    if grant and grant["active"] and grant["used_calls"] < grant["call_limit"]:
-        result = tx.execute(
-            """UPDATE private_grants SET used_calls = used_calls + 1
-               WHERE id = %s AND expires_at > clock_timestamp() RETURNING id""",
-            (grant["id"],),
-        ).fetchone()
-        if result:
-            return result["id"]
-    raise PolicyDenied("grant_unavailable")
+    if grant is None or not grant["active"]:
+        raise PolicyDenied("grant_unavailable")
+    if receipt is None:
+        if sum(item["used_calls"] for item in grants) >= project["tool_call_limit"]:
+            raise PolicyDenied("project_budget_exhausted")
+        if grant["used_calls"] >= grant["call_limit"]:
+            raise PolicyDenied("grant_budget_exhausted")
+    elif receipt["result_id"] != grant["id"] or receipt["result_version"] != grant["version"]:
+        raise PolicyDenied("grant_changed")
 
-
-def read_delegated_fields(tx: Tx, actor: Actor, draft_id: UUID, project_id: UUID) -> tuple[UUID, dict[str, str]]:
-    grant_id = authorize(tx, actor, DRAFT_READ, draft_id, project_id)
-    fields = tx.execute(
+    values = tx.execute(
         """SELECT jsonb_object_agg(
                field, CASE field WHEN 'goal' THEN d.goal WHEN 'checks' THEN d.checks
                    WHEN 'technical_agreement' THEN d.technical_agreement END
            ) AS values
            FROM private_grants AS g JOIN private_drafts AS d ON d.id = g.draft_id
            CROSS JOIN LATERAL unnest(g.fields) AS selected(field)
-           WHERE g.id = %s""",
-        (grant_id,),
+           WHERE g.id = %s AND g.expires_at > clock_timestamp()""",
+        (grant["id"],),
     ).fetchone()["values"]
-    return grant_id, fields
+    if values is None:
+        raise PolicyDenied("grant_unavailable")
+    authority = {
+        "role": project["role"], "membership_id": str(project["membership_id"]),
+        "project_id": str(project_id), "draft_id": str(resource_id), "draft_version": version,
+        "purpose": PREPARE_BRIEF, "tool": PERSONAL_MODEL, "fields": sorted(values),
+        "values_digest": sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
+    }
+    if receipt:
+        if any(receipt["authority"].get(key) != value for key, value in authority.items()):
+            raise PolicyDenied("grant_context_changed")
+        return grant["id"], values
+
+    result = tx.execute(
+        """UPDATE private_grants SET used_calls = used_calls + 1
+           WHERE id = %s AND expires_at > clock_timestamp() RETURNING used_calls""",
+        (grant["id"],),
+    ).fetchone()
+    if result is None:
+        raise PolicyDenied("grant_unavailable")
+    command.record(tx, grant["id"], grant["version"], authority | {"used_calls": result["used_calls"]})
+    return grant["id"], values
+
+
+def authorize(tx: Tx, actor: Actor, action: str, resource_id: UUID, project_id: UUID, *,
+              command_id: UUID | None = None, expected_version: int | None = None) -> UUID:
+    """Reserve one call for a personal assistant under the draft preparation policy."""
+    grant_id, _ = _delegated_read(tx, actor, action, resource_id, project_id, command_id, expected_version)
+    return grant_id
+
+
+def read_delegated_fields(
+    tx: Tx, actor: Actor, draft_id: UUID, project_id: UUID, *,
+    command_id: UUID | None = None, expected_version: int | None = None,
+) -> tuple[UUID, dict[str, str]]:
+    """Read once, or retry the same command against its current authority and draft version."""
+    return _delegated_read(tx, actor, DRAFT_READ, draft_id, project_id, command_id, expected_version)

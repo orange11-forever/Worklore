@@ -1,6 +1,8 @@
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
+from hashlib import sha256
 from hmac import compare_digest, digest
 from secrets import token_bytes
 from typing import Annotated, Literal
@@ -20,19 +22,55 @@ from worklore.identity.policy import (
 from worklore.identity.session import SESSION_COOKIE, Actor, Session, check_write, find_session
 
 
-def _snapshot(tx: Tx, owner: Actor, draft, fields: list[str], project_id: UUID) -> UUID:
-    return tx.execute(
+_PREVIEW_KEY = token_bytes(32)
+
+
+@dataclass(frozen=True)
+class PublicationProof:
+    session_token: str | None
+    command_id: UUID
+    expected_version: int
+    preview_token: str
+
+
+def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id: UUID, *,
+            proof: PublicationProof | None = None) -> UUID:
+    draft = owned_draft(tx, owner, draft_id)
+    if proof is None:
+        raise PolicyDenied("preview_required")
+    session = find_session(tx, proof.session_token, lock=True)
+    if session is None or session.actor != owner:
+        raise PolicyDenied("preview_required")
+    selection = selected_fields(fields)
+    command = Command.prepare(owner, proof.command_id, "share.publish",
+                              [draft_id, project_id, proof.expected_version, selection])
+    receipt = command.receipt(tx)
+    project = project_scope(tx, owner.org_id, owner.id, project_id)
+    if len(proof.preview_token) != 64 or not proof.preview_token.isascii():
+        raise PolicyDenied("preview_required")
+    preview_digest = sha256(f"{session.csrf_token}/{proof.preview_token}".encode("ascii")).hexdigest()
+    if receipt and "preview_digest" in receipt["authority"]:
+        if not compare_digest(preview_digest, receipt["authority"]["preview_digest"]):
+            raise PolicyDenied("preview_required")
+        return receipt["result_id"]
+
+    expect_version(draft["version"], proof.expected_version)
+    values = {field: draft[field] for field in selection}
+    if not compare_digest(proof.preview_token, _preview_signature(session, command, project, values)):
+        raise PolicyDenied("preview_required")
+    if receipt:
+        return receipt["result_id"]
+
+    share = tx.execute(
         """INSERT INTO project_shares (org_id, project_id, owner_id, source_draft_id, source_version, fields)
            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-        (owner.org_id, project_id, owner.id, draft["id"], draft["version"],
-         Jsonb({field: draft[field] for field in fields})),
-    ).fetchone()["id"]
-
-
-def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id: UUID) -> UUID:
-    draft = owned_draft(tx, owner, draft_id)
-    project_scope(tx, owner.org_id, owner.id, project_id)
-    return _snapshot(tx, owner, draft, selected_fields(fields), project_id)
+        (owner.org_id, project_id, owner.id, draft_id, draft["version"], Jsonb(values)),
+    ).fetchone()
+    return command.record(tx, share["id"], 1, {
+        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
+        "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
+        "preview_digest": preview_digest,
+    })
 
 
 @contextmanager
@@ -51,14 +89,14 @@ def _draft_page(draft_id: UUID) -> RedirectResponse:
     return RedirectResponse(f"/private?draft_id={draft_id}", 303)
 
 
-def _preview_signature(key: bytes, session: Session, command: Command, project, values: dict[str, str]) -> str:
+def _preview_signature(session: Session, command: Command, project, values: dict[str, str]) -> str:
     # Rejoining creates a fresh membership identity, even when the role matches.
     message = json.dumps([
         session.csrf_token, str(command.actor.org_id), str(command.actor.id), session.actor_version,
         str(command.id), command.digest, str(project["membership_id"]), project["role"],
         project["version"], project["name"], values,
     ], sort_keys=True, separators=(",", ":")).encode()
-    return digest(key, message, "sha256").hex()
+    return digest(_PREVIEW_KEY, message, "sha256").hex()
 
 
 def _private_context(tx: Tx, actor: Actor) -> dict:
@@ -94,8 +132,6 @@ Csrf = Annotated[str | None, Form()]
 
 
 def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
-    preview_key = token_bytes(32)
-
     @app.get("/private")
     def private_page(request: Request, draft_id: UUID | None = None, project_id: UUID | None = None,
                      fields: Annotated[list[str] | None, Query()] = None):
@@ -127,7 +163,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                     preview = {
                         "project_id": project_id, "project_name": project["name"],
                         "values": values, "command_id": command.id,
-                        "token": _preview_signature(preview_key, session, command, project, values),
+                        "token": _preview_signature(session, command, project, values),
                     }
         return templates.TemplateResponse(request, "private.html", context | {
             "session": session, "draft": draft, "preview": preview, "grants": grants,
@@ -163,16 +199,17 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
     @app.post("/grants")
     def create_grant(request: Request, command_id: CommandID, expected_version: Version,
                      draft_id: Annotated[UUID, Form()], project_id: Annotated[UUID, Form()],
-                     assistant_id: Annotated[UUID, Form()], fields: Fields,
+                     assistant_id: Annotated[UUID, Form()],
                      minutes: Annotated[int, Form(ge=1, le=1440)],
                      call_limit: Annotated[int, Form(ge=1, le=20)],
+                     fields: Annotated[list[str] | None, Form()] = None,
                      decision: Annotated[Literal["allow", "deny"], Form()] = "allow", csrf_token: Csrf = None):
         with app.state.transaction() as tx:
             session = check_write(tx, request, csrf_token, lock=True)
             actor = session.actor
             with _access(tx, actor, "grant.create", draft_id, project_id):
                 draft = owned_draft(tx, actor, draft_id, exclusive=True)
-                selection = selected_fields(fields)
+                selection = list(SHAREABLE) if decision == "deny" else selected_fields(fields or [])
                 command = Command.prepare(actor, command_id, "grant.create", [
                     draft_id, project_id, assistant_id, expected_version, selection, minutes, call_limit, decision,
                 ])
@@ -219,23 +256,8 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
             session = check_write(tx, request, csrf_token, lock=True)
             actor = session.actor
             with _access(tx, actor, "share.publish", draft_id, project_id):
-                draft = owned_draft(tx, actor, draft_id)
-                selection = selected_fields(fields)
-                command = Command.prepare(actor, command_id, "share.publish",
-                                          [draft_id, project_id, expected_version, selection])
-                if command.replay(tx) is None:
-                    project = project_scope(tx, actor.org_id, actor.id, project_id)
-                    expect_version(draft["version"], expected_version)
-                    values = {field: draft[field] for field in selection}
-                    if not preview_token.isascii() or not compare_digest(
-                        preview_token, _preview_signature(preview_key, session, command, project, values)
-                    ):
-                        raise PolicyDenied("preview_required")
-                    share_id = _snapshot(tx, actor, draft, selection, project_id)
-                    command.record(tx, share_id, 1, {
-                        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
-                        "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
-                    })
+                proof = PublicationProof(request.cookies.get(SESSION_COOKIE), command_id, expected_version, preview_token)
+                publish(tx, actor, draft_id, fields, project_id, proof=proof)
         return _draft_page(draft_id)
 
     @app.post("/grants/{grant_id}/revoke")

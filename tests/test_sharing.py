@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -53,16 +53,16 @@ class SharingCase:
         return self.private("lin", draft_id=draft_id, project_id=project_id or self.project_id,
                             fields=fields or ["goal", "checks"])
 
-    def share(self, draft_id, preview, *, user="lin", **fields):
+    @staticmethod
+    def preview_input(preview, name):
         preview_section = preview.text.split('id="share-preview"', 1)[1]
+        return preview_section.split(f'name="{name}" value="', 1)[1].split('"', 1)[0]
 
-        def input_value(name):
-            return preview_section.split(f'name="{name}" value="', 1)[1].split('"', 1)[0]
-
+    def share(self, draft_id, preview, *, user="lin", **fields):
         return self.post(user, "/shares", **({
             "draft_id": draft_id, "project_id": str(self.project_id), "fields": ["goal", "checks"],
-            "preview_token": input_value("preview_token"),
-            "command_id": input_value("command_id"),
+            "preview_token": self.preview_input(preview, "preview_token"),
+            "command_id": self.preview_input(preview, "command_id"),
         } | fields))
 
     def shared_fields(self):
@@ -81,7 +81,8 @@ class SharingCase:
         assistant = assistant or self.assistant()
         return self.post("lin", "/grants", **({
             "draft_id": draft_id, "project_id": str(self.project_id), "assistant_id": str(assistant.id),
-            "fields": fields or ["goal"], "decision": decision, "minutes": 30, "call_limit": call_limit,
+            "fields": ["goal"] if fields is None else fields,
+            "decision": decision, "minutes": 30, "call_limit": call_limit,
         } | overrides))
 
     def latest_grant(self):
@@ -108,12 +109,12 @@ class SharingCase:
             tx.execute("""INSERT INTO project_members (project_id, org_id, actor_id, role)
                           VALUES (%(project_id)s, %(org_id)s, %(actor_id)s, %(role)s)""", membership)
 
-    def read_delegated(self, draft_id, *, assistant=None, project_id=None):
+    def read_delegated(self, draft_id, *, assistant=None, project_id=None, **command):
         from worklore.identity.policy import read_delegated_fields
 
         with self.transaction() as tx:
             return read_delegated_fields(tx, assistant or self.assistant(), draft_id,
-                                         project_id or self.project_id)
+                                         project_id or self.project_id, **command)
 
 
 @pytest.fixture
@@ -179,6 +180,43 @@ def test_preview_cannot_publish_changed_fields(sharing):
     assert sharing.share(draft_id, preview).status_code in (403, 409)
     assert sharing.snapshot() is None
     assert sharing.share(draft_id, sharing.preview(draft_id), fields=["checks", "goal"]).status_code == 303
+
+
+def test_direct_publish_requires_preview_and_reuses_http_command(sharing):
+    from worklore.briefs.sharing import PublicationProof, publish
+    from worklore.identity.session import SESSION_COOKIE, find_session
+
+    draft_id = UUID(sharing.create("lin"))
+    cookie = sharing.identity.clients["lin"].cookies.get(SESSION_COOKIE)
+    with pytest.raises(HTTPException) as denied, sharing.transaction() as tx:
+        session = find_session(tx, cookie)
+        publish(tx, session.actor, draft_id, ["goal", "checks"], sharing.project_id)
+    assert denied.value.status_code == 403
+    assert sharing.snapshot() is None
+
+    preview = sharing.preview(draft_id)
+    proof = PublicationProof(
+        cookie, UUID(sharing.preview_input(preview, "command_id")), 1,
+        sharing.preview_input(preview, "preview_token"),
+    )
+    with sharing.transaction() as tx:
+        share_id = publish(tx, session.actor, draft_id, ["goal", "checks"], sharing.project_id, proof=proof)
+    with sharing.transaction() as tx:
+        assert publish(tx, session.actor, draft_id, ["checks", "goal"], sharing.project_id, proof=proof) == share_id
+    assert sharing.share(str(draft_id), preview).status_code == 303
+    with pytest.raises(HTTPException) as conflict, sharing.transaction() as tx:
+        publish(tx, session.actor, draft_id, ["technical_agreement"], sharing.project_id, proof=proof)
+    assert conflict.value.status_code == 409
+    assert sharing.identity.logout("lin").status_code == 204
+    assert sharing.identity.login("lin").status_code == 303
+    assert sharing.share(str(draft_id), preview).status_code == 403
+    with pytest.raises(HTTPException) as ended, sharing.transaction() as tx:
+        publish(tx, session.actor, draft_id, ["checks", "goal"], sharing.project_id, proof=proof)
+    assert ended.value.status_code == 403
+    with sharing.transaction() as tx:
+        receipts = tx.execute("SELECT result_id FROM command_receipts WHERE action = 'share.publish'").fetchall()
+        assert receipts == [{"result_id": share_id}]
+        assert tx.execute("SELECT id FROM project_shares").fetchall() == [{"id": share_id}]
 
 
 def test_preview_expires_when_membership_is_replaced(sharing):
@@ -318,21 +356,85 @@ def test_delegation_is_bound_to_owner_project_fields_and_quota(sharing):
     assert denied.value.status_code == 403
 
 
-def test_concurrent_delegation_cannot_overspend_one_call(sharing):
+def test_deny_entire_draft_without_selecting_fields(sharing):
+    draft_id = sharing.create("lin")
+    assert sharing.grant(draft_id, fields=[]).status_code == 422
+    assert sharing.grant(draft_id, fields=["goal", "checks"]).status_code == 303
+    command = {"command_id": uuid4(), "expected_version": 1}
+    assert sharing.read_delegated(draft_id)[1] == {"goal": "增加筛选", "checks": "空结果有提示"}
+    assert sharing.grant(draft_id, fields=[], decision="deny").status_code == 303
+    with pytest.raises(HTTPException) as denied:
+        sharing.read_delegated(draft_id, **command)
+    assert denied.value.status_code == 403
+    assert denied.value.reason == "explicit_denial"
+
+
+@pytest.mark.parametrize("revocation", ["revoked", "expired", "denied", "replaced", "left", "fields_changed", "content_changed"])
+def test_delegated_read_retry_consumes_quota_once_and_rechecks_authority(sharing, revocation):
+    from worklore.identity.policy import DRAFT_READ, authorize
+
+    draft_id = sharing.create("lin")
+    assert sharing.grant(draft_id, fields=["goal"], call_limit=1).status_code == 303
+    grant_id = sharing.latest_grant()
+    command = {"command_id": uuid4(), "expected_version": 1}
+
+    assistant = sharing.assistant()
+    with sharing.transaction() as tx:
+        assert authorize(tx, assistant, DRAFT_READ, draft_id, sharing.project_id, **command) == grant_id
+    assert sharing.read_delegated(draft_id, **command) == (grant_id, {"goal": "增加筛选"})
+    with pytest.raises(HTTPException) as conflict:
+        sharing.read_delegated(draft_id, **(command | {"expected_version": 2}))
+    assert conflict.value.status_code == 409
+    with sharing.transaction() as tx:
+        assert tx.execute("SELECT used_calls FROM private_grants").fetchone()["used_calls"] == 1
+        receipts = tx.execute("SELECT * FROM command_receipts WHERE action = %s", (DRAFT_READ,)).fetchall()
+    assert len(receipts) == 1
+    assert receipts[0]["command_id"] == command["command_id"]
+    assert receipts[0]["result_id"] == grant_id
+    assert receipts[0]["authority"]["fields"] == ["goal"]
+    assert PRIVATE_NOTE not in str(receipts)
+
+    if revocation == "revoked":
+        assert sharing.revoke(grant_id).status_code == 303
+    elif revocation == "expired":
+        with sharing.transaction() as tx:
+            tx.execute("UPDATE private_grants SET expires_at = created_at + INTERVAL '1 microsecond' WHERE id = %s",
+                       (grant_id,))
+    elif revocation == "denied":
+        assert sharing.grant(draft_id, fields=[], decision="deny").status_code == 303
+    elif revocation == "replaced":
+        assert sharing.grant(draft_id, fields=["goal"]).status_code == 303
+    elif revocation == "left":
+        sharing.rejoin_project(sharing.leave_project())
+    elif revocation == "fields_changed":
+        with sharing.transaction() as tx:
+            tx.execute("UPDATE private_grants SET fields = ARRAY['checks'] WHERE id = %s", (grant_id,))
+    elif revocation == "content_changed":
+        with sharing.transaction() as tx:
+            tx.execute("UPDATE private_drafts SET goal = '后续版本正文' WHERE id = %s", (draft_id,))
+    with pytest.raises(HTTPException) as denied:
+        sharing.read_delegated(draft_id, **command)
+    assert denied.value.status_code in (403, 409)
+
+
+@pytest.mark.parametrize("retry_same_command", [False, True])
+def test_concurrent_delegation_cannot_overspend_one_call(sharing, retry_same_command):
     draft_id = sharing.create("lin")
     assert sharing.grant(draft_id, call_limit=1).status_code == 303
     assistant = sharing.assistant()
     start = Barrier(2, timeout=5)
+    command = {"command_id": uuid4(), "expected_version": 1} if retry_same_command else {}
 
     def request_call():
         start.wait()
         try:
-            sharing.read_delegated(draft_id, assistant=assistant)
+            sharing.read_delegated(draft_id, assistant=assistant, **command)
         except HTTPException as exc:
             return exc.status_code
         return 200
 
     with ThreadPoolExecutor(max_workers=2) as calls:
-        assert sorted(calls.map(lambda _: request_call(), range(2))) == [200, 403]
+        expected = [200, 200] if retry_same_command else [200, 403]
+        assert sorted(calls.map(lambda _: request_call(), range(2))) == expected
     with sharing.transaction() as tx:
         assert tx.execute("SELECT used_calls FROM private_grants").fetchone()["used_calls"] == 1

@@ -35,20 +35,24 @@ class Command:
         encoded = json.dumps([action, payload], sort_keys=True, separators=(",", ":"), default=str).encode()
         return cls(actor, command_id, action, sha256(encoded).hexdigest())
 
-    def replay(self, tx: Tx) -> UUID | None:
+    def receipt(self, tx: Tx) -> dict | None:
         command_lock(tx, self.actor.org_id, self.id)
         if tx.execute("SELECT 1 FROM identity_commands WHERE org_id = %s AND command_id = %s",
                       (self.actor.org_id, self.id)).fetchone():
             raise command_conflict()
         receipt = tx.execute(
-            """SELECT actor_id, input_digest, result_id FROM command_receipts
+            """SELECT actor_id, input_digest, result_id, result_version, authority FROM command_receipts
                WHERE org_id = %s AND command_id = %s""", (self.actor.org_id, self.id),
         ).fetchone()
         if receipt is None:
             return None
         if receipt["actor_id"] != self.actor.id or receipt["input_digest"] != self.digest:
             raise command_conflict()
-        return receipt["result_id"]
+        return receipt
+
+    def replay(self, tx: Tx) -> UUID | None:
+        receipt = self.receipt(tx)
+        return receipt["result_id"] if receipt else None
 
     def record(self, tx: Tx, result_id: UUID, version: int, authority: dict) -> UUID:
         tx.execute(
