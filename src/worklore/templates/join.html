@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/feedback.html" import banner %}
+
+{% block title %}加入组织 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<a href="/organizations">组织</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">加入组织</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>加入组织</h1>
+    <p class="wl-muted">你将以 @{{ shell.username }} 加入组织。请确认邀请码来自可信的同事。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  {% if error %}{{ banner("bad", error) }}{% endif %}
+  <form class="wl-panel wl-form" method="post" action="/invitations/accept" autocomplete="off">
+    {{ account_fields(shell, uuid4()) }}
+    <div class="wl-field">
+      <label for="join-token">邀请码</label>
+      <input class="wl-input" id="join-token" name="token" type="text" placeholder="粘贴邀请码"
+             autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="join-hint">
+      <p class="wl-muted" id="join-hint">领取后会切换到该组织。加入项目还需要项目负责人授权。</p>
+    </div>
+    <div class="wl-actions">
+      <button class="wl-btn wl-btn--primary" type="submit" data-write>加入组织</button>
+      <a class="wl-btn wl-btn--secondary" href="/organizations">返回组织列表</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
