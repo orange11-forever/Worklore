@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>登录 · Worklore</title>
+  <link rel="icon" href="/brand/worklore-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/worklore.css">
+</head>
+<body class="login">
+  <main class="login-shell">
+    <aside class="login-brand">
+      <img class="wordmark" src="/brand/worklore-logo.svg" width="155" height="33" alt="Worklore">
+      <div class="brand-art" aria-hidden="true">
+        <div class="brand-tile"><img src="/brand/worklore-mark.svg" width="91" height="91" alt=""></div>
+      </div>
+      <p>团队协作与任务交接</p>
+    </aside>
+    <section class="login-panel" aria-labelledby="login-title">
+      <img class="wordmark mobile-brand" src="/brand/worklore-logo.svg" width="144" height="31" alt="Worklore">
+      <h1 id="login-title">登录工作空间</h1>
+      <p class="muted">使用你的团队账号查看项目。</p>
+      <form action="/session" method="post" class="login-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="username">账号</label>
+        <input id="username" name="username" autocomplete="username" autocapitalize="none"
+               spellcheck="false" maxlength="64" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+               maxlength="1024" required>
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+        <button class="primary" type="submit">登录</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

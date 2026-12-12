@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "worklore"
+version = "0.1.0"
+description = "Worklore team workspace"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "argon2-cffi>=25.1",
+    "fastapi>=0.168",
+    "jinja2>=3.1.6",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.1",
+    "python-multipart>=0.0.22",
+    "uvicorn>=0.34",
+]
+
+[project.scripts]
+worklore = "worklore.cli:main"
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "playwright>=1.52",
+    "pytest>=8.4",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/worklore"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"migrations" = "worklore/migrations"
+"docs/brand/worklore-logo.svg" = "worklore/static/brand/worklore-logo.svg"
+"docs/brand/worklore-mark.svg" = "worklore/static/brand/worklore-mark.svg"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

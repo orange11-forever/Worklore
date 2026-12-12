@@ -1,0 +1,136 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+
+def test_two_sessions(case):
+    assert case.login("lin").status_code == 303
+    assert case.login("chen").status_code == 303
+    assert case.me("lin") != case.me("chen")
+    assert "林悦" in case.home("lin").text
+    assert "陈舟" in case.home("chen").text
+    assert case.logout("lin").status_code == 204
+    assert case.home_status("lin", "chen") == (401, 200)
+
+
+def test_ignore_forged_identity(case):
+    assert case.login("chen").status_code == 303
+    assert case.login("lin", actor_id=case.me("chen"), owner_id=case.me("chen")).status_code == 303
+    assert case.me("lin") != case.me("chen")
+    response = case.clients["lin"].get("/?actor_id=" + case.me("chen"))
+    assert 'data-actor-id="' + case.me("lin") + '"' in response.text
+
+
+def test_csrf_is_required_and_session_bound(case):
+    assert case.login("lin", csrf_token="").status_code == 403
+    assert case.login("lin").status_code == 303
+    assert case.login("chen").status_code == 303
+    assert case.logout("lin", csrf=False).status_code == 403
+    headers = {"X-CSRF-Token": case.csrf(case.home("chen"))}
+    assert case.clients["lin"].delete("/session", headers=headers).status_code == 403
+    assert case.home_status("lin", "chen") == (200, 200)
+
+
+def test_non_member_cannot_see_projects(case):
+    assert case.login("lin").status_code == 303
+    assert case.login("guest").status_code == 303
+    assert "产品研发试点" in case.home("lin").text
+    assert "产品研发试点" not in case.home("guest").text
+    assert "暂无可见项目" in case.home("guest").text
+
+
+def test_replayed_cookie_fails_after_logout(case):
+    assert case.login("lin").status_code == 303
+    token = case.clients["lin"].cookies["worklore_session"]
+    assert case.logout("lin").status_code == 204
+    client = TestClient(case.app, cookies={"worklore_session": token})
+    assert client.get("/").status_code == 401
+
+
+def test_seed_preserves_passwords_and_ownership(case):
+    from worklore.identity.pilot import seed_pilot
+
+    with case.app.state.transaction() as tx:
+        seed_pilot(tx, "unused-new-lin-password", "unused-new-chen-password")
+        rows = tx.execute(
+            """
+            SELECT assistant.slug, owner.slug AS owner_slug, member.actor_id
+            FROM actors AS assistant
+            JOIN actors AS owner ON owner.id = assistant.owner_id
+            LEFT JOIN project_members AS member ON member.actor_id = assistant.id
+            ORDER BY owner.slug
+            """
+        ).fetchall()
+        assert [row["owner_slug"] for row in rows] == ["chen", "lin"]
+        assert all(row["actor_id"] is None for row in rows)
+        assert tx.execute("SELECT count(*) AS count FROM actors").fetchone()["count"] == 8
+    assert case.login("lin").status_code == 303
+    assert case.login("chen").status_code == 303
+
+
+def test_administration_requires_csrf_and_org_role(case):
+    assert case.login("lin").status_code == 303
+    assert case.login("chen").status_code == 303
+    assert case.login("guest").status_code == 303
+    with case.app.state.transaction() as tx:
+        project_id = tx.execute("SELECT id FROM projects").fetchone()["id"]
+        agent_id = tx.execute("SELECT id FROM actors WHERE slug = 'coordinator'").fetchone()["id"]
+    limit_path = f"/projects/{project_id}/limits"
+    fields = {"expected_version": 1, "tool_call_limit": 12, "command_id": str(uuid4())}
+    assert case.post("chen", limit_path, **fields).status_code == 403
+    assert case.post("guest", limit_path, **fields).status_code == 403
+    assert case.post("lin", limit_path, **fields, csrf_token="invalid").status_code == 403
+    assert case.post("lin", limit_path, **fields).status_code == 303
+    assert case.post("lin", limit_path, **fields).status_code == 303
+    assert case.post("lin", limit_path, **(fields | {"tool_call_limit": 11})).status_code == 409
+    assert case.post("lin", limit_path, **(fields | {"command_id": str(uuid4())})).status_code == 409
+
+    disable_path = f"/agents/{agent_id}/disable"
+    disable = {"expected_version": 1, "command_id": str(uuid4())}
+    assert case.post("chen", disable_path, **disable).status_code == 403
+    assert case.post("lin", disable_path, **disable).status_code == 303
+    assert case.post("lin", disable_path, **disable).status_code == 303
+    with case.app.state.transaction() as tx:
+        project = tx.execute(
+            "SELECT tool_call_limit, version FROM projects WHERE id = %s", (project_id,)
+        ).fetchone()
+        assert project == {"tool_call_limit": 12, "version": 2}
+        agent = tx.execute("SELECT enabled, version FROM actors WHERE id = %s", (agent_id,)).fetchone()
+        assert agent == {"enabled": False, "version": 2}
+        assert tx.execute("SELECT count(*) AS count FROM identity_commands").fetchone()["count"] == 2
+
+
+def test_admin_audit_preserves_authorization_after_revocation(case):
+    assert case.login("lin").status_code == 303
+    with case.app.state.transaction() as tx:
+        project = tx.execute("SELECT id, org_id FROM projects").fetchone()
+    path = f"/projects/{project['id']}/limits"
+    command_id = uuid4()
+    fields = {"expected_version": 1, "tool_call_limit": 12, "command_id": str(command_id)}
+    assert case.post("lin", path, **fields).status_code == 303
+
+    with case.app.state.transaction() as tx:
+        actor = tx.execute(
+            """
+            UPDATE actors SET is_admin = false, version = version + 1
+            WHERE slug = 'lin' AND org_id = %s RETURNING id
+            """,
+            (project["org_id"],),
+        ).fetchone()
+    assert case.post("lin", path, **fields).status_code == 403
+
+    with case.app.state.transaction() as tx:
+        audit = tx.execute(
+            """
+            SELECT actor_id, org_id, authorization_role, authorization_actor_version, result_version
+            FROM identity_commands WHERE command_id = %s
+            """,
+            (command_id,),
+        ).fetchone()
+        assert audit == {
+            "actor_id": actor["id"],
+            "org_id": project["org_id"],
+            "authorization_role": "organization_admin",
+            "authorization_actor_version": 1,
+            "result_version": 2,
+        }

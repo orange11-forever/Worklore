@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Worklore · 任务交接演示</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2072%2072%22%20role%3D%22img%22%20aria-label%3D%22Worklore%22%3E%0A%3Cpath%20fill%3D%22%233155E2%22%20d%3D%22M11%208.5a2%202%200%200%201%202.9-1.8l11.3%205.8A16%2016%200%200%201%2034%2026.8v21.7L19.8%2041A16%2016%200%200%201%2011%2026.7Z%22%2F%3E%0A%3Cpath%20fill%3D%22%237959E8%22%20d%3D%22M61%208.5a2%202%200%200%200-2.9-1.8l-11.3%205.8A16%2016%200%200%200%2038%2026.8v21.7L52.2%2041A16%2016%200%200%200%2061%2026.7Z%22%2F%3E%0A%3Cpath%20fill%3D%22%23172F96%22%20d%3D%22M2%2028.5a1%201%200%200%201%201.9-.5l2.4%204.3a32%2032%200%200%200%2013%2012.9L34%2053v12.5L10.6%2053.1A16%2016%200%200%201%202%2038.9Z%22%2F%3E%0A%3Cpath%20fill%3D%22%234034B5%22%20d%3D%22M70%2028.5a1%201%200%200%200-1.9-.5l-2.4%204.3a32%2032%200%200%201-13%2012.9L38%2053v12.5l23.4-12.4A16%2016%200%200%200%2070%2038.9Z%22%2F%3E%0A%3Ccircle%20cx%3D%2236%22%20cy%3D%228%22%20r%3D%225.4%22%20fill%3D%22%23F68037%22%2F%3E%0A%3C%2Fsvg%3E">
+<style>
+:root{--ink:#152840;--dim:#586a80;--line:#dbe3ef;--blue:#3054d8;--green:#08765c;--accent:var(--blue);--soft:#edf2ff;color:var(--ink);background:#f3f6fa;font:15px/1.55 "Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,dl,dd{margin:0}
+button{cursor:pointer;appearance:none;background:none;border:0;font:inherit;color:inherit;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button:focus-visible{outline:3px solid #3054d8;outline-offset:3px}
+button:disabled{opacity:.42;cursor:default}
+svg{display:block;flex-shrink:0}
+.shell{max-width:1500px;margin:auto;padding-inline:clamp(20px,4.3vw,76px)}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.row,.tools,.brand,.title,.legend,.route,.phase,.note,.titlebar{display:flex;align-items:center}
+.row,.titlebar{justify-content:space-between;gap:12px}
+header .row{height:64px}
+.tools,.title{gap:12px}
+.brand svg{width:154px;height:auto}
+.trail{margin-left:8px;padding-left:20px;border-left:1px solid var(--line);font-size:14px;font-weight:550;color:var(--dim)}
+.scope,.text,.note{gap:7px;color:var(--dim);font-size:13px}
+.scope:before{content:"";display:inline-block;width:7px;height:7px;background:#8197b3;border-radius:50%;vertical-align:2px;margin-right:7px}
+.text,.light,.primary{font-weight:600;height:40px;border-radius:9px;transition:background .15s}
+.text{padding:0 8px}
+.text:hover{background:#eaf0f9;color:var(--ink)}
+.light,.primary{border:1px solid #ccd6e3;padding:0 15px;background:#fff;font-size:14px;color:#263a54}
+.light:hover:not(:disabled){border-color:#a4b4cd;background:#f7faff}
+.primary{color:#fff;background:var(--blue);border-color:var(--blue);box-shadow:0 2px 4px #122c7315}
+.primary:hover{background:#2347c3}
+.titlebar{padding-block:clamp(18px,3vh,36px)}
+h1{font-size:clamp(22px,2vw,31px);font-weight:690;letter-spacing:-.65px;line-height:1.4}
+.ticket{font-size:13px;color:#435f84;font-weight:650;letter-spacing:.3px;border:1px solid #ccd8e8;padding:3px 9px;border-radius:6px;background:#ebf0f7;white-space:nowrap}
+.work{display:grid;grid-template-columns:minmax(0,1fr) clamp(344px,31vw,434px);min-height:clamp(473px,calc(100svh - 292px),680px);border:1px solid var(--line);border-radius:18px;box-shadow:0 3px 12px #263d6006;overflow:hidden;background:#fff}
+.board{display:flex;flex-direction:column;min-width:0;background:radial-gradient(circle at 1px 1px,#dae3f1 1px,transparent 1.25px) 0 0/20px 20px,#fafcff;position:relative;isolation:isolate}
+.board:before{z-index:-1;position:absolute;content:"";inset:0;background:linear-gradient(#fafcff,transparent 25%,transparent 76%,#fafcff)}
+.board>.row{padding:20px 24px 6px}
+h2{font-size:16px;font-weight:675;letter-spacing:-.25px}
+.legend{gap:15px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{height:9px;width:9px;display:block}
+.legend .hum{background:#c97b4c;border-radius:50%}
+.legend .own{background:#8d6ad1;border-radius:2px;transform:rotate(45deg);margin-right:2px}
+.legend .org{background:#4261dc;border-radius:3px}
+#map{position:relative;margin:0 1%;flex:1;min-height:360px;--nw:clamp(130px,26.5%,184px);--nh:76px;container-type:inline-size}
+#wires{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.person{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);text-align:left;background:white;border:1px solid #d2dce9;width:var(--nw);height:var(--nh);padding:0 clamp(7px,1.8cqw,14px);gap:clamp(6px,1.4cqw,12px);border-radius:13px;justify-content:flex-start;box-shadow:0 3px 7px #1b3d6607,0 1px 2px #1b3d6606;transition:box-shadow .2s,border-color .2s}
+.person:hover{border-color:#8096c2;box-shadow:0 4px 14px #3158a51d}
+.person.hot{border:1.7px solid var(--accent);box-shadow:0 0 0 4px var(--soft),0 4px 12px #3355a80e}
+.person.out{border-color:var(--accent)}
+.person.hot small,.person.out small{color:var(--accent);font-weight:600}
+.avatar{display:grid;place-items:center;width:clamp(30px,5.7cqw,41px);aspect-ratio:1;border-radius:12px;flex-shrink:0;background:#e9efff;color:#345cd4;overflow:hidden}
+.avatar.own{background:#f1ebfb;color:#7853b8;border-radius:50%}
+.avatar.hum{background:#ffeadc;color:#ae5926;border-radius:50%}
+.person b,.person small{display:block;white-space:nowrap;line-height:1.5}
+.person b{font-weight:650;font-size:clamp(13px,2.1cqw,15px)}
+.person small{font-size:12px;color:var(--dim);margin-top:3px}
+.person.hot:after{content:"";position:absolute;right:-5px;top:-5px;background:var(--accent);width:10px;height:10px;border-radius:50%;border:2px solid white}
+.note{padding:6px 24px 19px;font-size:12px}
+aside{display:flex;flex-direction:column;border-left:1px solid var(--line);padding:clamp(21px,2vw,34px);gap:20px;min-width:0}
+.phase{gap:6px;background:var(--soft);color:var(--accent);border-radius:7px;padding:4px 9px;font-size:13px;font-weight:650}
+.count{font-size:13px;letter-spacing:.6px;font-variant-numeric:tabular-nums;color:var(--dim)}
+#story{flex:1}
+#story h2{font-size:clamp(20px,1.62vw,25px);line-height:1.45;letter-spacing:-.45px}
+#story p,dialog p{color:#4d607a;font-size:14px;margin:9px 0 17px;line-height:1.76}
+.route{gap:7px;font-size:13px;color:var(--accent);font-weight:620;flex-wrap:wrap;margin-bottom:9px}
+.sheet{font-size:13px;line-height:1.6;background:#f5f8fc;border-radius:11px;overflow:hidden;padding-bottom:12px}
+.lead{font-size:13px;padding:11px 14px;border-bottom:1px solid #e0e7f1;display:flex;align-items:center;gap:7px;font-weight:650;margin-bottom:9px}
+.item{display:flex;align-items:flex-start;gap:8px;padding:4px 14px}
+.item svg{margin-top:2px}
+.bad{color:#b84c24}
+.ok svg{color:var(--green)}
+.muted{color:var(--dim)}
+#actions{display:flex;gap:8px;align-items:center}
+#actions .primary{flex:1;padding-inline:9px}
+#actions .light{font-size:13px;padding:0 11px}
+#back{width:40px}
+nav{display:grid;grid-template-columns:repeat(8,1fr);margin-block:clamp(20px,3.4vh,38px)}
+nav button{position:relative;isolation:isolate;flex-direction:column;gap:8px;color:var(--dim);font-size:13px}
+nav button:before{position:absolute;content:"";width:100%;height:2px;top:14px;left:-50%;background:#cdd8e6;z-index:-1}
+nav button:first-child:before{display:none}
+nav b{display:grid;place-items:center;border-radius:50%;width:30px;height:30px;font-size:13px;font-weight:600;border:1px solid #c5d1e1;background:#fff;outline:4px solid #f3f6fa}
+nav .past b{color:var(--blue);background:#e4ebff;border-color:#c3d0fb}
+nav button:hover,nav .here{color:var(--blue);font-weight:650}
+nav .here b{color:#fff;background:var(--blue);border-color:var(--blue);outline-color:#dce6ff}
+nav .past:before,nav .here:before{background:#9eafea}
+dialog{width:min(410px,92vw);border:1px solid var(--line);border-radius:18px;color:var(--ink);padding:24px;box-shadow:0 16px 65px #22375525}
+dialog::backdrop{background:#142c485c}
+dialog h2{font-size:19px}
+dialog dl{background:#f5f8fc;padding:15px;border-radius:10px;font-size:14px}
+dialog dt{font-weight:650;margin-bottom:4px}
+dialog dd{color:#50647f}
+dialog dt+dd+dt{margin-top:12px}
+dialog .primary{width:100%;margin-top:19px}
+@media(max-width:1050px){
+.shell{padding-inline:20px}.legend{gap:9px}.board>.row{padding:18px 15px 5px}.work{grid-template-columns:minmax(0,1fr) 330px}
+}
+@media(max-width:865px){
+header .row{height:54px}.brand{font-size:20px}.titlebar{padding-block:14px}.title{gap:9px}h1{font-size:20px}
+.work{grid-template-columns:1fr;min-height:0}.board{min-height:320px}.board>.row{padding:14px 18px 0}
+#map{--nh:62px;min-height:clamp(265px,34vh,390px)}.note{padding:0 18px 12px}
+aside{padding:17px 20px;gap:10px;border:0;border-top:1px solid var(--line)}
+#story{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+#story p{margin-bottom:0}#story h2{font-size:19px}.route{margin-bottom:4px}.item{padding-block:2px}
+nav{margin:18px 0}.scope{display:none}
+}
+@media(max-width:600px){
+.shell{padding-inline:11px}.trail{display:none}.titlebar{gap:4px}.ticket{display:none}h1{font-size:clamp(15px,4.3vw,20px)}
+.tools{gap:5px}header .tools{gap:2px}.text{padding:0 5px;font-size:12px}
+#play{font-size:12px;padding:0 8px;gap:4px;height:34px}.brand svg{width:clamp(111px,32vw,136px)}
+.board>.row{padding:13px 11px 0;gap:5px}.legend{font-size:11px;gap:8px}.legend i{width:7px;height:7px}h2{font-size:14px}
+#map{--nw:26.5%;--nh:74px;min-height:300px;margin-inline:0}
+.person{flex-direction:column;text-align:center;padding:3px 0;justify-content:center;gap:2px;border-radius:10px}
+.person b{font-size:12px}.person small{font-size:10px;margin-top:0}.avatar{width:25px;border-radius:8px}.avatar svg{width:17px}
+.note{font-size:11px;padding:0 13px 10px}.work{border-radius:13px}aside{padding:14px}
+#story{display:block}#story p{margin:6px 0 10px;font-size:13px}#story h2{font-size:18px}.sheet{padding-bottom:8px}.lead{padding:7px 12px;margin-bottom:5px}
+nav button{font-size:11px;line-height:1.5}nav b{width:25px;height:25px}nav button:before{top:12px}nav span{width:2.1em}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="shell row">
+  <div class="tools">
+    <div class="brand">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 235 50" role="img" aria-label="Worklore">
+<g transform="translate(0 2) scale(.64)"><path fill="#3155E2" d="M11 8.5a2 2 0 0 1 2.9-1.8l11.3 5.8A16 16 0 0 1 34 26.8v21.7L19.8 41A16 16 0 0 1 11 26.7Z"/>
+<path fill="#7959E8" d="M61 8.5a2 2 0 0 0-2.9-1.8l-11.3 5.8A16 16 0 0 0 38 26.8v21.7L52.2 41A16 16 0 0 0 61 26.7Z"/>
+<path fill="#172F96" d="M2 28.5a1 1 0 0 1 1.9-.5l2.4 4.3a32 32 0 0 0 13 12.9L34 53v12.5L10.6 53.1A16 16 0 0 1 2 38.9Z"/>
+<path fill="#4034B5" d="M70 28.5a1 1 0 0 0-1.9-.5l-2.4 4.3a32 32 0 0 1-13 12.9L38 53v12.5l23.4-12.4A16 16 0 0 0 70 38.9Z"/>
+<circle cx="36" cy="8" r="5.4" fill="#F68037"/></g>
+<g transform="translate(55 8)"><g fill="#162744" fill-rule="evenodd">
+<path d="M0 2h6.4L12 22.8 18.2 2h5.3l6 20.8L35.3 2h6.1l-8.9 30h-5.8l-6-20-6 20H8.9Z"/>
+<path id="o" d="M50.8 9.2a11.6 11.6 0 1 0 0 23.2 11.6 11.6 0 1 0 0-23.2m0 5a6 6.6 0 1 1 0 13.2 6 6.6 0 1 1 0-13.2"/>
+<path id="r" d="M65.6 9.6H71v3.8c1.7-3 4.2-4.5 8-4.1v5.6c-5-.6-7.8 1.8-7.8 6.5V32h-5.6Z"/>
+<path d="M81.8 1h5.6v17.8l8.5-9.2h6.9l-9 9.6L103.4 32h-6.8L90 23l-2.6 2.7V32h-5.6ZM105.7 1h5.6v31h-5.6Z"/>
+<use href="#o" x="75.5"/><use href="#r" x="75.5"/>
+<path d="M178 22.9h-16.6c.5 3.1 3 4.9 6.3 4.9 2.5 0 4.5-1 6-2.6l3.2 3.2c-2.2 2.5-5.3 4-9.5 4-7.1 0-11.8-4.9-11.8-11.6 0-6.6 4.9-11.6 11.5-11.6 7 0 11.8 5.5 10.9 13.7ZM161.5 19h11.1c-.4-3.2-2.5-5.2-5.5-5.2-2.9 0-5.1 1.9-5.6 5.2Z"/>
+</g></g>
+</svg>
+    </div>
+    <div class="trail">智能组织协作演示</div>
+  </div>
+  <div class="tools"><span class="scope">本地模拟</span><button class="text" id="reset">重新开始</button><button class="text" id="help">演示说明</button></div>
+</div></header>
+<main class="shell">
+  <div class="titlebar">
+    <div class="title"><span class="ticket">WL-128</span><h1>任务列表支持按负责人筛选</h1></div>
+    <button class="light" id="play">自动演示</button>
+  </div>
+  <div class="work">
+    <section class="board" aria-label="项目协作关系">
+      <div class="row"><h2>协作网络</h2><div class="legend"><span><i class="hum"></i>真人 2</span><span><i class="own"></i>个人助理 2</span><span><i class="org"></i>组织智能体 3</span></div></div>
+      <div id="map"><svg id="wires" aria-hidden="true"></svg></div>
+      <p class="note" id="hint">点击成员查看授权范围</p>
+    </section>
+    <aside aria-label="当前交接">
+      <div class="row"><div class="phase" id="phase"></div><span class="count" id="count"></span></div>
+      <div id="story" aria-live="polite"></div>
+      <div id="actions"></div>
+    </aside>
+  </div>
+  <nav aria-label="演示步骤"></nav>
+</main>
+<dialog id="detail" aria-labelledby="modalTitle"><div id="detailText"></div><form method="dialog"><button class="primary">返回演示</button></form></dialog>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const shapes = {
+  person:'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
+  star:'M10 3l2.3 6.7L19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3ZM19 2v6m-3-3h6m-3 12v5m-2.5-2.5h5',
+  coord:'M9 3h6v5H9ZM2 16h6v5H2Zm14 0h6v5h-6ZM12 8v4M5 16v-4h14v4',
+  dev:'m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18',
+  test:'m12 2 9 4v5q0 7-9 11-9-4-9-11V6ZM8 12l3 3 5-6',
+  note:'M5 2h10l4 4v16H5ZM9 10h6m-6 4h6m-6 4h4',
+  ok:'m4 12 5 5L20 6',bad:'M6 6l12 12M6 18 18 6',lock:'M4 10h16v12H4ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2',
+  right:'M4 12h16m-6-6 6 6-6 6',left:'M19 12H5m6-6-6 6 6 6',
+  help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM9 9a3 3 0 1 1 5 2.2q-2 1.3-2 2.8m0 3v.1',
+  reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',play:'M6 4v16l13-8Z',pause:'M8 5v14m8-14v14',
+  cursor:'M4 3l16 9-7 2-3 7Z',branch:'M6 3v13m0 0a3 3 0 1 0 .01 0M18 8a3 3 0 1 0-.01 0M6 16q12 0 12-8',
+  book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'
+}
+function icon(key,n=16){
+  return '<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+shapes[key]+'"/></svg>'
+}
+const members = [
+  ['林悦','hum','person',18,16,'项目负责人','确认需求范围、审核用例覆盖、决定是否交付和收录经验。','不能绕过独立测试，也不能读取陈舟的私人笔记。'],
+  ['陈舟','hum','person',82,16,'技术负责人','确认可分享的测试约定，决定技术例外和额外预算。','只做决策和验收，首版不手工提交补丁或修改测试结果。'],
+  ['林悦的助理','own','star',18,49,'个人智能体','根据林悦的委托整理需求，向本项目分享她选定的内容。','不能发布未选中的私人笔记，不能代表林悦批准外部操作。'],
+  ['陈舟的助理','own','star',82,49,'个人智能体','提取已授权的测试规范和数据约定，提交给项目协调智能体。','未经同意不能转发私人讨论或扩大授权范围。'],
+  ['项目协调','org','coord',50,49,'组织智能体','按确认的基线组织并行任务，跟踪阻塞、汇总证据、请求审批。','不能自行放宽验收标准、提高预算或创建外部 PR。'],
+  ['研发智能体','org','dev',28,84,'组织智能体','在隔离副本内修改代码，提交版本，接收失败证据并修复。','不能签发自己的验证报告，也没有外部仓库写入权限。'],
+  ['测试智能体','org','test',72,84,'组织智能体','编写用例，调用独立检查，解释结果并直接退回失败项。','不能把失败改成通过。更改检查条件须重新确认和复验。']
+]
+const phases=['提出需求','对齐范围','并行分工','首次验证','退回修复','复验通过','人工审核','交付复用']
+const cases=['按指定负责人筛选','只看未分配的任务','同时应用负责人和状态条件','清除负责人后保留状态条件']
+const branch='wl-128-filter → main'
+const steps=[
+  {arcs:['02','13'],route:['林悦、陈舟','各自的助理'],title:'划清个人委托的范围',text:'林悦提出筛选需求，陈舟提供测试约定。两人各自选择可以分享给项目的资料。',label:'委托内容',rows:['允许分享需求与验收目标','允许分享测试规范','!私人笔记与未确认的承诺'],state:['提出目标','确认授权','整理需求','整理约定','等待资料','等待分工','等待分工'],next:'查看验收范围'},
+  {arcs:['24','34'],route:['两位个人助理','项目协调'],title:'把需求变成四项检查',text:'助理只分享获准的字段。项目协调智能体合并双方约定，林悦确认后形成验收基线。',label:'验收基线 V1',rows:cases,state:['确认基线','确认约定','提交目标','提交规范','汇总基线','等待分工','等待分工'],next:'查看任务分工'},
+  {arcs:['45','46'],route:['项目协调','研发与测试'],title:'实现与用例同时准备',text:'研发修改隔离副本，测试独立编写用例。林悦审核覆盖关系。两份成果都就绪后才能开始验证。',label:'两个并行任务',rows:['>研发提交筛选逻辑 R1','>测试提交四条回归用例','!没有外部仓库写入权限'],state:['审核覆盖','技术决策','已交接','已交接','分配工作','实现筛选','编写用例'],next:'运行首次验证'},
+  {arcs:['56'],route:['研发智能体','测试智能体'],title:'清除筛选时发现缺陷',text:'先选「进行中」，再选「陈舟」。清除负责人后，已完成的任务也出现了。当前版本无法交付。',label:'R1 检查结果　3 / 4 通过',rows:[...cases.slice(0,3),'-'+cases[3]],state:['等待结果','等待结果','已交接','已交接','交付阻塞','提交 R1','发现缺陷'],next:'查看退回过程',tone:'bad'},
+  {arcs:['65'],route:['测试智能体','研发智能体'],title:'测试直接把问题交还研发',text:'测试附上失败记录和复现步骤，研发只重置负责人字段。修复在授权范围内，协调智能体跟踪进度。',label:'自动修复　第 1 轮 / 共 2 轮',rows:['保留 R1 的原始失败报告','>修复清除逻辑，提交 R2','!超出轮次上限后交陈舟决策'],state:['等待结果','等待结果','已交接','已交接','跟踪返工','修复缺陷','退回失败项'],next:'复验新版本',tone:'bad'},
+  {arcs:['56','64'],route:['测试智能体','项目协调'],title:'新版本通过独立复验',text:'测试在相同的基线下重新运行全部用例。R2 的报告和代码版本一起进入交付申请。',label:'R2 检查结果　4 / 4 通过',rows:cases,state:['等待审核','确认结果','已交接','已交接','收集证据','提交 R2','复验通过'],next:'查看交付申请',tone:'good'},
+  {arcs:['40'],route:['项目协调','林悦'],title:'由负责人决定是否交付',text:'批准只覆盖推送工作分支和创建一条 PR。选择退回可要求补充复现步骤。此处只模拟决定。',label:'交付申请　R2',rows:[branch,'4 / 4 通过，基准未变','!不包含合并与发布'],state:['待决定','确认结果','已交接','已交接','申请批准','等待决定','验证完毕']},
+  {arcs:['04'],route:['林悦','项目协调'],title:'记录交付，保留经验',text:'模拟 PR 已创建，合并仍由仓库评审人决定。林悦可以把这次修复转成项目检查项。',label:'模拟回执　PR #42 · 待评审',rows:['R2 与复验报告已关联','>建议检查清除单项筛选时，其他条件是否保留'],state:['确认经验','验收完成','已交接','已交接','记录回执','完成实现','提议经验'],tone:'good'}
+]
+const info=$('detail')
+const nav=document.querySelector('nav')
+let index=0,extra=0,accepted=false,timer=0,active=steps[0]
+const people=members.map(([name,type,symbol,x,y,role,can,cannot],i)=>{
+  const el=document.createElement('button')
+  el.style.setProperty('--x',x+'%')
+  el.style.setProperty('--y',y+'%')
+  el.innerHTML='<span class="avatar '+type+'">'+icon(symbol,22)+'</span><span><b>'+name+'</b><small></small></span>'
+  el.onclick=()=>show(name+' · '+role,'本步职责为「'+active.state[i]+'」。','授权范围',can,'行动边界',cannot)
+  $('map').append(el)
+  return el
+})
+function show(title,intro,a,b,c,d){
+  stop()
+  $('detailText').innerHTML='<h2 id="modalTitle">'+title+'</h2><p>'+intro+'</p><dl><dt>'+a+'</dt><dd>'+b+'</dd><dt>'+c+'</dt><dd>'+d+'</dd></dl>'
+  info.showModal()
+}
+$('help').innerHTML=icon('help')+'演示说明'
+$('help').onclick=()=>show('如何体验 Worklore','这是一个本地交互草图。成员、任务、测试和审批均使用预设数据，不会访问仓库或调用模型。','查看协作','点选步骤或按左右方向键。高亮连线表示本次交接。点选任意成员可以查看授权范围。','模拟人工决策','自动演示会在第七步停下。可要求补充、批准创建模拟 PR，再尝试收录经验。正式试点由五个智能体各自调用真实模型。')
+$('hint').innerHTML=icon('cursor',15)+'点击成员查看权限，沿高亮箭头跟踪交接'
+$('reset').innerHTML=icon('reset')+'重新开始'
+$('reset').onclick=()=>go(0)
+const jump=phases.map((phase,i)=>{
+  const el=document.createElement('button')
+  el.onclick=()=>go(i)
+  el.innerHTML='<b>'+(i+1)+'</b><span>'+phase+'</span>'
+  nav.append(el)
+  return el
+})
+function wires(){
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+  let bg='',fg=''
+  const box=people.map(n=>({x:n.offsetLeft,y:n.offsetTop,w:n.offsetWidth/2,h:n.offsetHeight/2}))
+  const keys=['02','13','24','34','45','46','56']
+  if(index>=6)keys.push('40')
+  for(const edge of keys){
+    const flipped=edge[1]+edge[0]
+    const rev=active.arcs.includes(flipped),lit=rev||active.arcs.includes(edge)
+    const a=box[edge[0]],b=box[edge[1]]
+    let p,q,u,v
+    if(edge==='40'){
+      p=[a.x,a.y-a.h-3];q=[b.x+b.w+3,b.y]
+      u=[p[0],q[1]];v=[p[0],q[1]]
+    }else if(a.y===b.y){
+      p=[a.x+Math.sign(b.x-a.x)*(a.w+2),a.y];q=[b.x-Math.sign(b.x-a.x)*(b.w+2),b.y]
+    }else{
+      p=[a.x+(edge==='45'?-a.w*.3:edge==='46'?a.w*.3:0),a.y+a.h+2]
+      q=[b.x,b.y-b.h-2]
+      let mid=(p[1]+q[1])/2
+      u=[p[0],mid];v=[q[0],mid]
+    }
+    if(rev){[p,q]=[q,p];[u,v]=[v,u]}
+    const d='M'+p+(u?'C'+u+' '+v+' ':'L')+q
+    if(!lit){bg+='<path d="'+d+'" stroke="#becde1" stroke-width="1.65" stroke-dasharray="4 5"/>';continue}
+    fg+='<path d="'+d+'" stroke="var(--accent)" stroke-width="2.6" marker-end="url(#tip)"/>'
+    if(!reduce)fg+='<circle r="4" fill="var(--accent)" stroke="white" stroke-width="1.5"><animateMotion dur="2s" repeatCount="indefinite" path="'+d+'"/></circle>'
+  }
+  $('wires').innerHTML='<defs><marker id="tip" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto" refX="10" refY="6"><path d="M1 1L11 6L1 11Z" fill="var(--accent)"/></marker></defs><g fill="none" stroke-linecap="round">'+bg+fg+'</g>'
+}
+function go(n,auto=false){
+  if(!auto)stop()
+  if(n===7&&index!==7){
+    if(index!==6)go(6)
+    $('story').querySelector('p').textContent='需要林悦先批准本次交付。点击下方的「批准创建 PR」即可模拟交付，外部仓库不会发生变化。'
+    return
+  }
+  if(n<6){extra=0;accepted=false}
+  if(n===6&&index===7)accepted=false
+  index=n;render()
+}
+function stop(){
+  clearInterval(timer);timer=0
+  $('play').innerHTML=icon('play',16)+(index>=6?'重播演示':'自动演示')
+}
+$('play').onclick=()=>{
+  if(timer)return stop()
+  if(index>=6)go(0)
+  $('play').innerHTML=icon('pause')+'暂停演示'
+  timer=setInterval(()=>{go(index+1,true);if(index>=6)stop()},4400)
+}
+function render(){
+  let s={...steps[index]}
+  if(index===6&&extra===1){
+    Object.assign(s,{arcs:['04'],route:['林悦','项目协调'],title:'补充缺陷复现步骤',text:'林悦退回了说明。代码、基准和测试用例没有变化，复验报告仍然有效。更新说明后需再次审批。',label:'待补充　交付说明',rows:['选「进行中」，再选「陈舟」','清除负责人，状态保持不变','!尚未推送分支或创建 PR'],state:['已退回','确认结果','已交接','已交接','补充说明','等待决定','验证完毕']})
+  }else if(index===6&&extra===2){
+    Object.assign(s,{title:'补充完成，等待再次审批',text:'已附复现步骤和 R2 的验证证据。旧申请已失效，本次批准只覆盖当前交付说明。',label:'新申请　交付说明第 2 版',rows:[branch,'已补充复现步骤，4 / 4 通过','!不包含合并与发布']})
+  }
+  if(index===7&&accepted){
+    Object.assign(s,{title:'下一项需求用上了这条经验',route:['陈舟的助理','陈舟'],arcs:['31'],text:'陈舟负责「按标签筛选」的验收。他的助理找到了同类任务的经验，建议加入新的验收基线。',label:'项目检查项　来源 WL-128 · R2',rows:['清除单项筛选时，检查其他条件是否保留','!需负责人确认后加入新基线'],state:['已收录','新任务验收','已交接','检索经验','记录回执','完成实现','验证完毕']})
+  }
+  active=s
+  const tone=s.tone==='bad'?['#b04b22','#fff0e7']:s.tone==='good'?['#05745d','#def5ed']:['#3054d8','#e8efff']
+  document.documentElement.style.setProperty('--accent',tone[0])
+  document.documentElement.style.setProperty('--soft',tone[1])
+  $('phase').innerHTML=icon(['person','note','coord','test','reset','ok','lock','book'][index])+phases[index]
+  $('count').textContent='第 '+(index+1)+' 步 / 8'
+  $('story').innerHTML='<div><div class="route">'+s.route.join(icon('right',15))+'</div><h2>'+s.title+'</h2><p>'+s.text+'</p></div><div class="sheet"><div class="lead">'+icon(index===6?'branch':index===7?'book':'note')+s.label+'</div>'+s.rows.map(line=>{
+    const tag={'!':['muted','lock'],'-':['bad','bad'],'>':['muted','right']}[line[0]]
+    return '<div class="item '+(tag?tag[0]:'ok')+'">'+icon(tag?tag[1]:'ok')+'<span>'+(tag?line.slice(1):line)+'</span></div>'
+  }).join('')+'</div>'
+  $('actions').replaceChildren()
+  function add(label,run,css='primary',name=''){
+    const b=document.createElement('button')
+    b.type='button';b.className=css;b.innerHTML=label;b.onclick=run
+    if(name)b.setAttribute('aria-label',name)
+    $('actions').append(b);return b
+  }
+  const back=add(icon('left'),()=>go(index-1),'light','上一步')
+  back.id='back';back.disabled=index===0
+  if(index<6)add(s.next+icon('right'),()=>go(index+1))
+  else if(index===6){
+    if(extra===1)add('补充并重新提交'+icon('right'),()=>{extra=2;render()})
+    else{
+      add('退回补充',()=>{extra=1;render()},'light')
+      add('批准创建 PR',()=>{index=7;stop();render()})
+    }
+  }else if(!accepted)add('收录经验并查看复用'+icon('right'),()=>{accepted=true;render()})
+  else add('重新开始'+icon('reset'),()=>go(0))
+  people.forEach((el,i)=>{
+    el.className='person'+(s.arcs.some(a=>a.endsWith(i))?' hot':s.arcs.some(a=>a.startsWith(i))?' out':'')
+    el.querySelector('small').textContent=s.state[i]
+  })
+  jump.forEach((el,i)=>{
+    el.className=i===index?'here':i<index?'past':''
+    el.setAttribute('aria-current',i===index?'step':'false')
+    el.querySelector('b').innerHTML=i<index?icon('ok',15):String(i+1)
+  })
+  if(!timer)stop()
+  wires()
+}
+document.addEventListener('keydown',e=>{
+  if(info.open||e.altKey||e.ctrlKey||e.metaKey)return
+  if(e.key==='ArrowLeft'&&index>0)go(index-1)
+  if(e.key==='ArrowRight'&&index<6)go(index+1)
+})
+new ResizeObserver(wires).observe($('map'))
+render()
+</script>
+</body>
+</html>

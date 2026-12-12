@@ -1,0 +1,16 @@
+.remember/
+.superpowers/
+.env
+.env.*
+!.env.example
+.venv/
+var/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+build/
+dist/
+*.egg-info/
+test-results/
