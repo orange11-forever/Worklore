@@ -21,8 +21,10 @@
 <details class="wl-menu wl-org-switcher">
   {%- if shell.org %}
   {%- set cur_role = ORG_ROLES.get(shell.org.role, shell.org.role) -%}
-  <summary class="wl-org-switcher__summary" data-org-switcher title="{{ shell.org.name }} · {{ cur_role }}">
-    <span class="wl-org-switcher__name wl-truncate">{{ shell.org.name }}{% if shell.org.disambiguate %} · {{ shell.org.id[:8] }}{% endif %}</span>
+  {%- set short_id = shell.org.id[:8] if shell.org.disambiguate else none -%}
+  <summary class="wl-org-switcher__summary" data-org-switcher title="{{ shell.org.name }}{% if short_id %} · {{ short_id }}{% endif %} · {{ cur_role }}">
+    <span class="wl-org-switcher__name wl-truncate">{{ shell.org.name }}</span>
+    {% if short_id %}<span class="wl-org-switcher__id">{{ short_id }}</span>{% endif %}
     <span class="wl-org-switcher__role">{{ cur_role }}</span>
     <svg class="wl-icon wl-org-switcher__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
   </summary>

@@ -34,6 +34,26 @@ def signup(page, url, login):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def test_long_duplicate_org_name_keeps_short_id_visible(empty_server, page):
+    signup(page, empty_server, "duplicate-owner")
+    name = "产品研发中心" * 10
+    switcher = page.locator("[data-org-switcher]")
+    for _ in range(2):
+        page.goto(empty_server + "/organizations")
+        page.locator("#org-name").fill(name)
+        page.locator('form[action="/organizations"] button').click()
+        page.wait_for_url("**/inbox")
+
+    short_id = page.locator("body").get_attribute("data-org-id")[:8]
+    assert switcher.locator(".wl-org-switcher__name").evaluate("el => el.scrollWidth > el.clientWidth")
+    identifier = switcher.get_by_text(short_id, exact=True)
+    expect(identifier).to_be_visible()
+    assert identifier.evaluate("el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).flexShrink === '0'")
+    expect(switcher).to_have_attribute("title", f"{name} · {short_id} · 所有者")
+    page.locator("[data-sidebar-collapse]").click()
+    expect(identifier).to_be_hidden()
+
+
 def test_new_team_invite_and_switch(empty_server, browser):
     workspace = browser.new_context(viewport={"width": 1280, "height": 820})
     mobile = browser.new_context(viewport={"width": 375, "height": 812}, is_mobile=True)

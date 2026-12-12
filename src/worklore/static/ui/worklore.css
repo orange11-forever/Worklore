@@ -504,6 +504,7 @@ textarea {
   }
 
   [data-sidebar="collapsed"] .wl-org-switcher__name,
+  [data-sidebar="collapsed"] .wl-org-switcher__id,
   [data-sidebar="collapsed"] .wl-org-switcher__role,
   [data-sidebar="collapsed"] .wl-jump-btn__label,
   [data-sidebar="collapsed"] .wl-jump-btn .wl-kbd,
@@ -587,6 +588,7 @@ textarea {
   }
 
   .wl-sidebar .wl-org-switcher__name,
+  .wl-sidebar .wl-org-switcher__id,
   .wl-sidebar .wl-org-switcher__role,
   .wl-sidebar .wl-jump-btn__label,
   .wl-sidebar .wl-jump-btn .wl-kbd,
@@ -924,6 +926,7 @@ textarea {
   font-weight: 600;
 }
 
+.wl-org-switcher__id,
 .wl-org-switcher__role {
   flex: 0 0 auto;
   color: var(--fg-muted);
