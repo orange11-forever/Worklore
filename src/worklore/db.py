@@ -8,7 +8,6 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import DictRow, dict_row
 
-
 Tx = psycopg.Connection[DictRow]
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]

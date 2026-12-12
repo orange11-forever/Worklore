@@ -1,8 +1,9 @@
 import re
 import xml.etree.ElementTree as ET
 
-from .conftest import INLINE, candidate, person
 from worklore.db import PACKAGE
+
+from .conftest import INLINE, candidate, person
 
 
 def test_same_name_is_disambiguated(macro):

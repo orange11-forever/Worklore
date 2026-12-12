@@ -3,10 +3,11 @@ import re
 
 from fastapi import Response
 
-from .conftest import INLINE, fake_request, shell_factory
 from worklore.ui.render import render
 from worklore.ui.security import SECURITY_HEADERS, security_headers
 from worklore.ui.shell import NavProject, OrgOption, theme_preference
+
+from .conftest import INLINE, fake_request, shell_factory
 
 
 def test_base_has_no_inline_code(page_html):
@@ -107,6 +108,7 @@ def test_partial_render_returns_block_only(jinja):
 def test_partial_render_supports_child_top_level_imports():
     import jinja2
     from fastapi.templating import Jinja2Templates
+
     from worklore.db import PACKAGE
 
     loader = jinja2.ChoiceLoader(
@@ -137,6 +139,7 @@ def test_partial_render_supports_child_top_level_imports():
 def test_partial_render_multiline_comments_imports_and_inherited_blocks():
     import jinja2
     from fastapi.templating import Jinja2Templates
+
     from worklore.db import PACKAGE
 
     loader = jinja2.ChoiceLoader(
@@ -191,6 +194,7 @@ def test_partial_render_multiline_comments_imports_and_inherited_blocks():
 def test_partial_render_standalone_does_not_double_execute_or_run_other_blocks():
     import jinja2
     from fastapi.templating import Jinja2Templates
+
     from worklore.db import PACKAGE
 
     loader = jinja2.ChoiceLoader(
@@ -254,7 +258,7 @@ def test_partial_render_standalone_does_not_double_execute_or_run_other_blocks()
 
 
 def _parse_css_rules_for_width(css_text: str, width: int) -> list[tuple[list[str], dict[str, str]]]:
-    clean = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
+    clean = re.sub(r"/\*.*?\*/", "", css_text, flags=re.DOTALL)
 
     def _split_blocks(src: str) -> list[tuple[str, str]]:
         blocks: list[tuple[str, str]] = []

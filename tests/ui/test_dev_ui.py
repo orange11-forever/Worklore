@@ -1,7 +1,8 @@
 import pytest
 
-from .conftest import INLINE
 from worklore.ui.security import SECURITY_HEADERS
+
+from .conftest import INLINE
 
 COMPONENTS = [
     "buttons",

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-
 CSS = Path(__file__).resolve().parents[2] / "src" / "worklore" / "static" / "ui" / "worklore.css"
 
 THEMES = ("light", "dark", "system")
@@ -32,7 +31,7 @@ _TOKEN = re.compile(r"(--[a-z][a-z0-9-]*)\s*:\s*(#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2
 
 
 def _strip_comments(text):
-    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
 
 
 def tokens(theme):
@@ -117,5 +116,5 @@ def test_badge_text_on_human_fill(theme):
 
 def test_brand_gradient_only_in_brand_rules():
     css = CSS.read_text(encoding="utf-8")
-    hits = [m.start() for m in re.finditer(r"#3b5bfd", css, re.I)]
+    hits = [m.start() for m in re.finditer(r"#3b5bfd", css, re.IGNORECASE)]
     assert hits and all(".wl-brand" in css[css.rfind("}", 0, i):i] for i in hits)

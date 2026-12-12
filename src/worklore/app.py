@@ -18,18 +18,17 @@ from worklore.identity.session import (
     LOGIN_COOKIE,
     SESSION_AGE,
     SESSION_COOKIE,
-    check_write as _check_write,
     close_session,
     find_session,
     matches_csrf,
     open_session,
 )
+from worklore.identity.session import check_write as _check_write
 from worklore.ui.context import build_shell
 from worklore.ui.dev import register_dev_ui
 from worklore.ui.render import render
 from worklore.ui.security import security_headers
 from worklore.ui.shell import THEME_COOKIE, theme_preference
-
 
 ROLE_LABELS = {"owner": "项目负责人", "technical": "技术决策与验收"}
 _VALID_THEMES = {"light", "dark", "system"}

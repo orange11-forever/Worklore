@@ -10,7 +10,6 @@ from fastapi import HTTPException, Request
 
 from worklore.db import Tx
 
-
 SESSION_COOKIE = "worklore_session"
 LOGIN_COOKIE = "worklore_login"
 SESSION_AGE = timedelta(hours=12)
