@@ -37,7 +37,7 @@ def main() -> None:
                 raise ValueError("两个试点账号须使用不同密码")
             with transaction() as tx:
                 created = seed_pilot(tx, lin_password, chen_password)
-            print("已创建试点组织、账号和项目。" if created else "试点已初始化，保留现有设置。")
+            print("已创建试点组织、账号和项目。" if created else "已有标识为 pilot 的组织，未修改现有数据。")
         else:
             uvicorn.run("worklore.app:create_app", factory=True, host="127.0.0.1", port=args.port)
     except (ValueError, RuntimeError, psycopg.Error) as exc:

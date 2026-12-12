@@ -1,42 +1,42 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
 from uuid import UUID
 
-from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException, Request
 
 from worklore.db import Tx
+from worklore.identity.accounts import Actor, authenticate, hash_password
+
+__all__ = [
+    "LOGIN_AGE", "LOGIN_COOKIE", "SESSION_AGE", "SESSION_COOKIE", "Actor", "Session",
+    "check_account_write", "check_write", "close_session", "current_actor", "find_account_session",
+    "find_session", "find_session_by_id", "hash_password", "matches_csrf", "open_session",
+]
 
 SESSION_COOKIE = "worklore_session"
 LOGIN_COOKIE = "worklore_login"
 SESSION_AGE = timedelta(hours=12)
 LOGIN_AGE = 15 * 60
-_passwords = PasswordHasher()
-_dummy_hash = _passwords.hash(token_urlsafe(32))
-
-
-@dataclass(frozen=True)
-class Actor:
-    id: UUID
-    org_id: UUID
-    kind: str
-    owner_id: UUID | None
 
 
 @dataclass(frozen=True)
 class Session:
-    actor: Actor
+    session_id: bytes = field(repr=False)
+    account_id: UUID
+    login: str
     display_name: str
-    csrf_token: str
-    is_admin: bool
-    actor_version: int
+    csrf_token: str = field(repr=False)
+    context_version: int
+    actor: Actor | None = None
+    actor_version: int | None = None
+    role: str | None = None
+    membership_version: int | None = None
 
-
-def hash_password(password: str) -> str:
-    return _passwords.hash(password)
+    @property
+    def is_admin(self) -> bool:
+        return self.actor is not None and self.role in {"owner", "admin"}
 
 
 def matches_csrf(expected: str | None, supplied: str | None) -> bool:
@@ -53,50 +53,68 @@ def _token_hash(token: str | None) -> bytes | None:
 
 
 def open_session(tx: Tx, username: str, password: str, previous: str | None) -> str | None:
-    row = tx.execute(
-        """
-        SELECT id, password_hash FROM actors
-        WHERE slug = %s AND kind = 'human' AND enabled
-        """,
-        (username,),
-    ).fetchone()
-    try:
-        valid = _passwords.verify(row["password_hash"] if row else _dummy_hash, password)
-    except (VerificationError, InvalidHashError):
-        return None
-    if not valid or row is None:
+    account_id = authenticate(tx, username, password)
+    if account_id is None:
         return None
 
+    choices = tx.execute(
+        """SELECT a.id FROM org_memberships m JOIN actors a ON a.id = m.actor_id AND a.org_id = m.org_id
+           WHERE m.account_id = %s AND m.status = 'active' AND a.kind = 'human' AND a.enabled
+           LIMIT 2 FOR SHARE OF m, a""", (account_id,),
+    ).fetchall()
+    actor_id = choices[0]["id"] if len(choices) == 1 else None
     token = token_urlsafe(32)
     tx.execute("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP")
     close_session(tx, previous)
     tx.execute(
         """
-        INSERT INTO sessions (token_hash, actor_id, csrf_token, expires_at)
-        VALUES (%s, %s, %s, CURRENT_TIMESTAMP + %s)
+        INSERT INTO sessions (token_hash, account_id, actor_id, csrf_token, expires_at)
+        VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP + %s)
         """,
-        (_token_hash(token), row["id"], token_urlsafe(32), SESSION_AGE),
+        (_token_hash(token), account_id, actor_id, token_urlsafe(32), SESSION_AGE),
     )
     return token
 
 
-def find_session(tx: Tx, token: str | None, *, lock: bool = False) -> Session | None:
-    digest = _token_hash(token)
-    if digest is None:
-        return None
+def find_session_by_id(tx: Tx, session_id: bytes, *, lock: bool = False) -> Session | None:
+    # Lock the account before its session, matching password rotation and revocation.
     query = """
-        SELECT a.id, a.org_id, a.kind, a.owner_id, a.display_name, a.is_admin, a.version, s.csrf_token
-        FROM sessions AS s JOIN actors AS a ON a.id = s.actor_id
-        WHERE s.token_hash = %s AND s.expires_at > CURRENT_TIMESTAMP
-          AND a.kind = 'human' AND a.enabled
+        SELECT c.id AS account_id, c.login, c.display_name, s.csrf_token, s.context_version, s.actor_id
+        FROM accounts c JOIN sessions s ON s.account_id = c.id
+        WHERE s.token_hash = %s AND s.expires_at > clock_timestamp() AND c.enabled
     """
     if lock:
-        query += " FOR SHARE OF s, a"
-    row = tx.execute(query, (digest,)).fetchone()
+        query += " FOR SHARE OF c FOR UPDATE OF s"
+    row = tx.execute(query, (session_id,)).fetchone()
     if row is None:
         return None
-    actor = Actor(row["id"], row["org_id"], row["kind"], row["owner_id"])
-    return Session(actor, row["display_name"], row["csrf_token"], row["is_admin"], row["version"])
+    actor_id = row.pop("actor_id")
+    if actor_id is not None:
+        query = """
+            SELECT a.id, a.org_id, a.kind, a.owner_id, a.version AS actor_version,
+                   m.role, m.version AS membership_version
+            FROM org_memberships m JOIN actors a ON a.id = m.actor_id AND a.org_id = m.org_id
+            WHERE m.actor_id = %s AND m.account_id = %s AND m.status = 'active'
+              AND a.kind = 'human' AND a.enabled
+        """
+        if lock:
+            query += " FOR SHARE OF m, a"
+        member = tx.execute(query, (actor_id, row["account_id"])).fetchone()
+        if member:
+            actor = Actor(member["id"], member["org_id"], member["kind"], member["owner_id"])
+            return Session(session_id=session_id, **row, actor=actor, actor_version=member["actor_version"],
+                           role=member["role"], membership_version=member["membership_version"])
+    return Session(session_id=session_id, **row)
+
+
+def find_account_session(tx: Tx, token: str | None, *, lock: bool = False) -> Session | None:
+    digest = _token_hash(token)
+    return find_session_by_id(tx, digest, lock=lock) if digest is not None else None
+
+
+def find_session(tx: Tx, token: str | None, *, lock: bool = False) -> Session | None:
+    session = find_account_session(tx, token, lock=lock)
+    return session if session and session.actor is not None else None
 
 
 def close_session(tx: Tx, token: str | None) -> None:
@@ -113,10 +131,20 @@ def current_actor(request: Request) -> Actor:
     return session.actor
 
 
-def check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = False) -> Session:
-    session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=lock)
+def check_account_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = True) -> Session:
+    session = find_account_session(tx, request.cookies.get(SESSION_COOKIE), lock=lock)
     if session is None:
         raise HTTPException(401, "请先登录")
+    context_version = getattr(request.state, "context_version", None)
+    if context_version is not None and context_version != session.context_version:
+        raise HTTPException(409, "工作空间已切换，请刷新后重试")
     if not matches_csrf(session.csrf_token, csrf_token):
         raise HTTPException(403, "页面会话已失效，请刷新后重试")
+    return session
+
+
+def check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = True) -> Session:
+    session = check_account_write(tx, request, csrf_token, lock=lock)
+    if session.actor is None:
+        raise HTTPException(403, "请先选择有效的组织")
     return session

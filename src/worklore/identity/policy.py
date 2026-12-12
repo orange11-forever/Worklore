@@ -53,8 +53,11 @@ def owned_draft(tx: Tx, owner: Actor, draft_id: UUID, *, exclusive: bool = False
     draft = tx.execute(
         f"""SELECT d.* FROM private_drafts AS d
            JOIN actors AS a ON a.id = d.owner_id AND a.org_id = d.org_id
+           JOIN org_memberships m ON m.actor_id = a.id AND m.org_id = a.org_id
+           JOIN accounts c ON c.id = m.account_id
            WHERE d.id = %s AND d.org_id = %s AND d.owner_id = %s
-             AND a.kind = 'human' AND a.enabled FOR {draft_lock} OF d FOR SHARE OF a""",
+             AND a.kind = 'human' AND a.enabled AND m.status = 'active' AND c.enabled
+           FOR {draft_lock} OF d FOR SHARE OF a, m, c""",
         (draft_id, owner.org_id, owner.id),
     ).fetchone() if owner.kind == "human" else None
     if draft is None:
@@ -88,11 +91,13 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
     draft = tx.execute(
         """SELECT d.version FROM private_drafts AS d
            JOIN actors AS owner ON owner.id = d.owner_id AND owner.org_id = d.org_id
+           JOIN org_memberships m ON m.actor_id = owner.id AND m.org_id = owner.org_id
+           JOIN accounts c ON c.id = m.account_id
            JOIN actors AS assistant ON assistant.owner_id = owner.id AND assistant.org_id = owner.org_id
            WHERE d.id = %s AND d.org_id = %s AND d.owner_id = %s
-             AND owner.kind = 'human' AND owner.enabled
+             AND owner.kind = 'human' AND owner.enabled AND m.status = 'active' AND c.enabled
              AND assistant.id = %s AND assistant.kind = 'personal' AND assistant.enabled
-           FOR NO KEY UPDATE OF d FOR SHARE OF owner, assistant""",
+           FOR NO KEY UPDATE OF d FOR SHARE OF owner, assistant, m, c""",
         (resource_id, actor.org_id, actor.owner_id, actor.id),
     ).fetchone()
     if draft is None:

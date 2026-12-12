@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from worklore.db import Tx
 from worklore.identity.commands import command_conflict, command_lock
-from worklore.identity.session import Session
+from worklore.identity.session import Session, find_session_by_id
 
 
 def apply_admin_command(
@@ -18,10 +18,13 @@ def apply_admin_command(
     expected_version: int,
     tool_call_limit: int | None = None,
 ) -> None:
-    if not session.is_admin:
+    current = find_session_by_id(tx, session.session_id, lock=True)
+    if current is None or current.account_id != session.account_id or not current.is_admin:
         raise HTTPException(403, "需要组织管理员权限")
+    if current.actor != session.actor or current.context_version != session.context_version:
+        raise HTTPException(409, "工作空间已切换，请刷新后重试")
 
-    actor = session.actor
+    actor = current.actor
     action = "disable_agent" if tool_call_limit is None else "set_project_limit"
     payload = json.dumps([action, str(target_id), expected_version, tool_call_limit])
     digest = sha256(payload.encode("ascii")).hexdigest()
@@ -70,8 +73,9 @@ def apply_admin_command(
         """
         INSERT INTO identity_commands
             (org_id, command_id, actor_id, action, target_id, input_digest, result_version,
-             authorization_role, authorization_actor_version)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 'organization_admin', %s)
+             authorization_role, authorization_actor_version, authorization_membership_version)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (actor.org_id, command_id, actor.id, action, target_id, digest, result["version"], session.actor_version),
+        (actor.org_id, command_id, actor.id, action, target_id, digest, result["version"],
+         current.role, current.actor_version, current.membership_version),
     )

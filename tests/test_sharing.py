@@ -389,7 +389,9 @@ def test_private_commands_bind_receipts_and_audit_denials_without_content(sharin
     assert PRIVATE_NOTE not in str(receipts + denials)
 
 
-@pytest.mark.parametrize("condition", ["expired", "revoked", "left", "denied", "disabled", "project_limit"])
+@pytest.mark.parametrize("condition", [
+    "expired", "revoked", "left", "denied", "disabled", "project_limit", "suspended", "account_disabled",
+])
 def test_delegation_requires_current_authority(sharing, condition):
     draft_id = sharing.create("lin")
     assert sharing.grant(draft_id, fields=["goal", "checks"]).status_code == 303
@@ -417,9 +419,25 @@ def test_delegation_requires_current_authority(sharing, condition):
     elif condition == "project_limit":
         with sharing.transaction() as tx:
             tx.execute("UPDATE projects SET tool_call_limit = 1 WHERE id = %s", (sharing.project_id,))
+    elif condition == "suspended":
+        with sharing.transaction() as tx:
+            tx.execute("UPDATE org_memberships SET status = 'suspended' WHERE role = 'owner'")
+    elif condition == "account_disabled":
+        with sharing.transaction() as tx:
+            tx.execute("UPDATE accounts SET enabled = false WHERE login_key = 'lin'")
     with pytest.raises(HTTPException) as denied:
         sharing.read_delegated(draft_id)
     assert denied.value.status_code in (403, 404)
+
+
+def test_preview_is_bound_to_org_membership_version(sharing):
+    draft = sharing.create("lin")
+    preview = sharing.preview(draft)
+    with sharing.transaction() as tx:
+        tx.execute("UPDATE org_memberships SET version = version + 1 WHERE role = 'owner'")
+    assert sharing.share(draft, preview).status_code in (403, 409)
+    assert sharing.snapshot() is None
+    assert sharing.share(draft, sharing.preview(draft)).status_code == 303
 
 
 def test_delegation_is_bound_to_owner_project_fields_and_quota(sharing):

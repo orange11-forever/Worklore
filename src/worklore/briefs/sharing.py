@@ -99,6 +99,7 @@ def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id:
     return command.record(tx, share["id"], 1, {
         "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
         "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
+        "org_membership_version": session.membership_version,
         "preview_digest": preview_digest,
     })
 
@@ -123,6 +124,7 @@ def _preview_signature(session: Session, command: Command, project, values: dict
     # Rejoining creates a fresh membership identity, even when the role matches.
     message = json.dumps([
         session.csrf_token, str(command.actor.org_id), str(command.actor.id), session.actor_version,
+        session.context_version, session.membership_version,
         str(command.id), command.digest, str(project["membership_id"]), project["role"],
         project["version"], project["name"], project["slug"], values,
     ], sort_keys=True, separators=(",", ":")).encode()
@@ -301,6 +303,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                     command.record(tx, row["id"], row["version"], {
                         "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
                         "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
+                        "org_membership_version": session.membership_version,
                         "recipient_version": assistant["version"],
                     })
         return _draft_page(draft_id)
