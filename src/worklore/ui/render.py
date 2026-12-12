@@ -15,11 +15,14 @@ def render(
     if request.headers.get("x-worklore-partial") == "1":
         template = templates.get_template(name)
         ctx = template.new_context(context | {"request": request})
-        if "parent_template" in template.root_render_func.__code__.co_varnames:
-            gen = template.root_render_func(ctx)
-            next(gen, None)
+        gen = template.root_render_func(ctx)
+        try:
+            for chunk in gen:
+                if chunk.strip():
+                    break
+        finally:
             gen.close()
-        body = "".join(template.blocks[block](ctx))
+        body = "".join(ctx.blocks[block][0](ctx))
         return HTMLResponse(
             body,
             status_code=status_code,
