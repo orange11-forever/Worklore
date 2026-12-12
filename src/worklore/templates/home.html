@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ session.csrf_token }}">
+  <title>工作空间 · Worklore</title>
+  <link rel="icon" href="/brand/worklore-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/worklore.css">
+  <script src="/static/session.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell bar-content">
+      <a href="/" aria-label="Worklore 工作空间">
+        <img class="wordmark" src="/brand/worklore-logo.svg" width="143" height="31" alt="Worklore">
+      </a>
+      <div class="account" data-actor-id="{{ session.actor.id }}">
+        <span class="avatar" aria-hidden="true">{{ session.display_name[0] }}</span>
+        <span>{{ session.display_name }}</span>
+        <button class="quiet" id="sign-out" type="button">退出登录</button>
+      </div>
+    </div>
+  </header>
+  <main class="shell workspace">
+    <div class="heading">
+      <h1>工作空间</h1>
+      <p class="muted">你好，{{ session.display_name }}。</p>
+      <p class="error" id="session-error" role="alert" hidden></p>
+    </div>
+    <section aria-labelledby="project-title" class="workspace-section">
+      <h2 id="project-title">我的项目</h2>
+      {% for project in projects %}
+      <article class="panel">
+        <div class="panel-row">
+          <div class="project-icon" aria-hidden="true"></div>
+          <div class="item-name">
+            <h3>{{ project.name }}</h3>
+            <p class="muted">{{ roles.get(project.role, project.role) }}</p>
+          </div>
+        </div>
+        {% if session.is_admin %}
+        <form class="limit-form" action="/projects/{{ project.id }}/limits" method="post">
+          <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+          <input type="hidden" name="command_id" value="{{ uuid4() }}">
+          <input type="hidden" name="expected_version" value="{{ project.version }}">
+          <label for="limit-{{ project.id }}">每项任务的工具调用上限</label>
+          <input id="limit-{{ project.id }}" name="tool_call_limit" type="number" min="0" max="20"
+                 value="{{ project.tool_call_limit }}" required>
+          <button class="secondary" type="submit">保存</button>
+        </form>
+        {% endif %}
+      </article>
+      {% else %}
+      <p class="panel empty">暂无可见项目</p>
+      {% endfor %}
+    </section>
+    {% if agents %}
+    <section aria-labelledby="agent-title" class="workspace-section">
+      <h2 id="agent-title">组织智能体</h2>
+      <ul class="panel agents">
+        {% for agent in agents %}
+        <li class="agent">
+          <div class="item-name">
+            <strong>{{ agent.display_name }}</strong>
+            <span class="agent-state {{ 'available' if agent.enabled else '' }}">
+              {{ '可用' if agent.enabled else '已停用' }}
+            </span>
+          </div>
+          {% if agent.enabled %}
+          <form action="/agents/{{ agent.id }}/disable" method="post">
+            <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+            <input type="hidden" name="command_id" value="{{ uuid4() }}">
+            <input type="hidden" name="expected_version" value="{{ agent.version }}">
+            <button class="secondary" type="submit" aria-label="停用{{ agent.display_name }}">停用</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </main>
+</body>
+</html>

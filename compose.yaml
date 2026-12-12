@@ -1,0 +1,35 @@
+name: worklore
+
+x-postgres: &postgres
+  image: ${WORKLORE_PG_IMAGE:-postgres:17-bookworm}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 2s
+    timeout: 5s
+    retries: 20
+
+services:
+  db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: worklore
+      POSTGRES_PASSWORD: worklore
+      POSTGRES_DB: worklore
+    ports:
+      - "127.0.0.1:${WORKLORE_DB_PORT:-55432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+  test-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: worklore_test
+      POSTGRES_PASSWORD: worklore_test
+      POSTGRES_DB: worklore_test
+    ports:
+      - "127.0.0.1:${WORKLORE_TEST_DB_PORT:-55433}:5432"
+    volumes:
+      - test-data:/var/lib/postgresql/data
+
+volumes:
+  db-data:
+  test-data:
