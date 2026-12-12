@@ -1,0 +1,152 @@
+{% from "components/identity.html" import nameplate %}
+{% from "components/status.html" import status_chip %}
+{% from "components/data.html" import mono_id %}
+
+{% macro timeline(events) -%}
+<ol class="wl-timeline">
+  {%- set ns = namespace(last_round=none) -%}
+  {%- for ev in events %}
+  {%- set r = ev.round | default(none) -%}
+  {%- if r is not none and r != ns.last_round %}
+  {%- set ns.last_round = r %}
+  <li class="wl-timeline__round">
+    <span>{{ ('第 ' ~ r ~ ' 轮') if r is number else r }}</span>
+  </li>
+  {%- endif %}
+  <li class="wl-timeline__item">
+    <time class="wl-timeline__time">{{ ev.time | default(ev.at | default('')) }}</time>
+    <div class="wl-timeline__body">
+      <div class="wl-timeline__main">
+        {%- set who = ev.actor | default(ev.person | default(none)) -%}
+        {%- if who is mapping %}
+        {{ nameplate(who, disambiguate=ev.disambiguate | default(false)) }}
+        {%- elif who %}
+        <span class="wl-timeline__actor">{{ who }}</span>
+        {%- endif %}
+        <span class="wl-timeline__summary">{{ ev.summary | default(ev.text | default(ev.title | default(''))) }}</span>
+      </div>
+      {%- set notes = ev.notes | default(ev.discussion | default(())) -%}
+      {%- if notes %}
+      <details class="wl-timeline__notes">
+        <summary>讨论 {{ notes | length }} 条已折叠 · 不改变状态</summary>
+        <ul class="wl-timeline__notes-list">
+          {%- for note in notes %}
+          <li>{{ note.text if note is mapping else note }}</li>
+          {%- endfor %}
+        </ul>
+      </details>
+      {%- endif %}
+    </div>
+    <div class="wl-timeline__end">
+      {%- set st = ev.status | default(none) -%}
+      {%- if st is mapping %}
+      {{ status_chip(st.state, st.label) }}
+      {%- elif st is not string and st is sequence %}
+      {{ status_chip(st[0], st[1]) }}
+      {%- endif %}
+      {%- set ref = ev.ref | default(ev.mono | default(none)) -%}
+      {%- if ref %}
+      {{ mono_id(ref, href=ev.href | default(ev.ref_href | default(none))) }}
+      {%- endif %}
+    </div>
+  </li>
+  {%- endfor %}
+</ol>
+{%- endmacro %}
+
+{% macro diff_view(files) -%}
+<div class="wl-diff">
+  {%- for f in files %}
+  {%- set path = f.path | default(f.name | default('')) -%}
+  {%- set added = f.added | default(f.additions | default(none)) -%}
+  {%- set removed = f.removed | default(f.deletions | default(none)) -%}
+  <details class="wl-diff__file" open>
+    <summary class="wl-diff__head">
+      <svg class="wl-icon wl-diff__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
+      <code class="wl-diff__path">{{ path }}</code>
+      <span class="wl-diff__stats">
+        {%- if added is not none %}<span class="wl-diff__stat-add">+{{ added }}</span>{% endif -%}
+        {%- if removed is not none %}<span class="wl-diff__stat-del">−{{ removed }}</span>{% endif -%}
+      </span>
+    </summary>
+    <table class="wl-diff__table">
+      <thead class="wl-sr-only">
+        <tr>
+          <th scope="col">原行号</th>
+          <th scope="col">新行号</th>
+          <th scope="col">代码内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        {%- for ln in f.lines | default(()) %}
+        {%- if ln is mapping %}
+          {%- set raw_kind = ln.kind | default(ln.type | default('ctx')) -%}
+          {%- set kind = 'add' if raw_kind in ('add', '+') else ('del' if raw_kind in ('del', 'remove', '-') else ('hunk' if raw_kind in ('hunk', '@@') else 'ctx')) -%}
+          {%- set old_no = ln.old if ln.old is defined and ln.old is not none else (ln.old_line | default('')) -%}
+          {%- set new_no = ln.new if ln.new is defined and ln.new is not none else (ln.new_line | default('')) -%}
+          {%- set text = ln.text if ln.text is defined else (ln.content | default(ln.line | default(''))) -%}
+          {%- set prefix = '+' if kind == 'add' else ('-' if kind == 'del' else ' ') -%}
+        {%- else %}
+          {%- set kind = 'hunk' if ln.startswith('@@') else ('add' if ln.startswith('+') else ('del' if ln.startswith('-') else 'ctx')) -%}
+          {%- set old_no = '' -%}
+          {%- set new_no = '' -%}
+          {%- set text = ln[1:] if kind in ('add', 'del') else ln -%}
+          {%- set prefix = '+' if kind == 'add' else ('-' if kind == 'del' else ' ') -%}
+        {%- endif %}
+        <tr class="wl-diff__line wl-diff__line--{{ kind }}">
+          <td class="wl-diff__no">{{ old_no }}</td>
+          <td class="wl-diff__no">{{ new_no }}</td>
+          <td class="wl-diff__code"><code>{{ prefix if kind != 'hunk' else '' }}{{ text }}</code></td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+  </details>
+  {%- endfor %}
+</div>
+{%- endmacro %}
+
+{% macro field_preview(fields) -%}
+<div class="wl-field-preview">
+  {%- for f in fields %}
+  {%- set shared = f.shared if f.shared is defined else (f.included if f.included is defined else (f.selected if f.selected is defined else true)) -%}
+  {%- set label = f.label | default(f.name | default(f.key | default(''))) -%}
+  <div class="wl-field-preview__row{% if not shared %} wl-field-preview__row--excluded{% endif %}">
+    <div class="wl-field-preview__meta">
+      <span class="wl-field-preview__label{% if not shared %} wl-field-preview__label--excluded{% endif %}">{{ label }}</span>
+      {%- if shared %}
+      {{ status_chip('ok', '将分享') }}
+      {%- else %}
+      {{ status_chip('neutral', '不分享') }}
+      {%- endif %}
+    </div>
+    <div class="wl-field-preview__val">
+      {%- if shared %}
+      <span>{{ f.value or '（空）' }}</span>
+      {%- else %}
+      <span class="wl-field-preview__placeholder">未选中 · 不进入项目副本</span>
+      {%- endif %}
+    </div>
+  </div>
+  {%- endfor %}
+</div>
+{%- endmacro %}
+
+{% macro checklist(name, items) -%}
+<ul class="wl-checklist">
+  {%- for item in items %}
+  <li class="wl-checklist__item">
+    <label class="wl-checklist__label">
+      <input type="checkbox" name="{{ name }}" value="{{ item.id }}"{% if item.checked | default(false) %} checked{% endif %} required>
+      <span>{{ item.label }}</span>
+    </label>
+    {%- if item.href | default(none) %}
+    <a class="wl-checklist__link" href="{{ item.href }}">
+      <span>{{ item.link_label | default('查看证据') }}</span>
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#external"></use></svg>
+    </a>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro %}

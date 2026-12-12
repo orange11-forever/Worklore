@@ -1,0 +1,50 @@
+{% from "components/identity.html" import nameplate %}
+
+{% set KIND_LABELS = {
+  'human': '真人',
+  'personal': '个人助理',
+  'org_agent': '组织智能体',
+} %}
+
+{% macro command_fields(csrf_token, version, command_id) -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="expected_version" value="{{ version }}">
+<input type="hidden" name="command_id" value="{{ command_id }}">
+{%- endmacro %}
+
+{% macro member_picker(name, candidates, selected=None, search_url=None) -%}
+{%- set counts = namespace(map={}) -%}
+{%- for c in candidates -%}
+  {%- set dn = c.person.display_name -%}
+  {%- set _ = counts.map.update({dn: (counts.map.get(dn, 0) + 1)}) -%}
+{%- endfor -%}
+<div class="wl-member-picker" data-member-picker data-candidates="{{ candidates | length }}"{% if search_url %} data-search-url="{{ search_url }}"{% endif %}{% if (candidates | length) > 20 %} data-paginated="true"{% endif %}>
+  {%- if candidates or search_url %}
+  <div class="wl-member-picker__bar">
+    <input class="wl-input wl-member-picker__search" type="search" placeholder="搜索展示名或用户名…" aria-label="搜索候选成员" autocomplete="off" data-member-filter>
+    {%- if (candidates | length) > 20 %}
+    <span class="wl-member-picker__hint">共 {{ candidates | length }} 人 · 支持服务端分页搜索</span>
+    {%- endif %}
+  </div>
+  {%- endif %}
+  {%- if candidates %}
+  <div class="wl-member-picker__list" role="radiogroup">
+    {%- for c in candidates %}
+    {%- set is_dup = counts.map.get(c.person.display_name, 0) > 1 -%}
+    {%- set is_selected = (c.id == selected) if (selected is string or selected is none) else (c.id in selected) -%}
+    {%- set p_kind = c.person.kind | default('human') -%}
+    <label class="wl-member-picker__item{% if c.disabled_reason %} is-disabled{% endif %}" data-member-option="{{ c.person.display_name }} {{ c.person.username }}">
+      <input type="radio" name="{{ name }}" value="{{ c.id }}"{% if is_selected %} checked{% endif %}{% if c.disabled_reason %} disabled{% endif %}>
+      <span class="wl-member-picker__person">{{ nameplate(c.person, disambiguate=is_dup) }}</span>
+      <span class="wl-member-picker__kind">{{ KIND_LABELS.get(p_kind, p_kind) }}</span>
+      {%- if c.disabled_reason %}
+      <span class="wl-member-picker__reason">{{ c.disabled_reason }}</span>
+      {%- endif %}
+    </label>
+    {%- endfor %}
+  </div>
+  {%- else %}
+  <p class="wl-member-picker__empty">当前组织暂无可选成员</p>
+  {%- endif %}
+</div>
+{%- endmacro %}

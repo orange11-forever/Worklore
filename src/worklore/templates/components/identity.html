@@ -1,0 +1,22 @@
+{% macro avatar(person) -%}
+{%- set kind = person.kind | default('human') -%}
+{%- set is_human = (kind == 'human') -%}
+{%- set is_personal = (kind == 'personal') -%}
+{%- set departed = person.departed | default(false) -%}
+{%- set trimmed = (person.display_name | default('') | trim) -%}
+{%- set initial = trimmed[0] if trimmed else '?' -%}
+{%- if is_human -%}
+  {%- set kind_label = '真人' -%}
+{%- elif is_personal -%}
+  {%- set kind_label = ('个人助理 · 归属 ' ~ person.owner_name) if person.owner_name else '个人助理' -%}
+{%- else -%}
+  {%- set kind_label = '组织智能体' -%}
+{%- endif -%}
+{%- set tip = person.display_name ~ ((' (' ~ person.username ~ ')') if person.username else '') ~ ' · ' ~ kind_label ~ (' · 已离开' if departed else '') -%}
+<span class="wl-avatar {{ 'wl-avatar--human' if is_human else 'wl-avatar--agent' }}{% if is_personal %} wl-avatar--personal{% endif %}{% if departed %} wl-avatar--departed{% endif %}" title="{{ tip }}" aria-label="{{ tip }}"><span class="wl-avatar__char" aria-hidden="true">{{ initial }}</span>{% if is_personal %}<span class="wl-avatar__owner-dot" aria-hidden="true"></span>{% endif %}</span>
+{%- endmacro %}
+
+{% macro nameplate(person, disambiguate=False) -%}
+{%- set departed = person.departed | default(false) -%}
+<span class="wl-nameplate{% if departed %} wl-nameplate--departed{% endif %}">{{ avatar(person) }}<span class="wl-nameplate__name wl-truncate" title="{{ person.display_name }}">{{ person.display_name }}</span>{% if disambiguate and person.username %}<span class="wl-nameplate__handle">@{{ person.username }}</span>{% endif %}{% if departed %}<span class="wl-nameplate__badge">已离开</span>{% endif %}</span>
+{%- endmacro %}

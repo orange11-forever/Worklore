@@ -1,0 +1,64 @@
+{% set ROLE_LABELS = {
+  'owner': '负责人',
+  'technical': '技术负责人',
+  'tech_lead': '技术负责人',
+  'collaborator': '协作成员',
+  'member': '协作成员',
+  'reviewer': '审核人',
+  'observer': '观察者',
+  'readonly': '只读',
+  'admin': '管理员',
+} %}
+
+{% macro mono_id(text, href=None) -%}
+<span class="wl-mono-id">{% if href %}<a class="wl-mono-id__link" href="{{ href }}">{{ text }}</a>{% else %}<code class="wl-mono-id__code">{{ text }}</code>{% endif %}<button type="button" class="wl-mono-id__copy" data-copy="{{ text }}" aria-label="复制 {{ text }}" title="复制"><svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#copy"></use></svg></button></span>
+{%- endmacro %}
+
+{% macro kv_list(pairs) -%}
+<dl class="wl-kv">
+  {%- set items = pairs.items() if pairs is mapping else pairs -%}
+  {%- for item in items %}
+  {%- if item is mapping %}
+    {%- set k = item.label if item.label is defined else item.key -%}
+    {%- set v = item.value -%}
+  {%- else %}
+    {%- set k = item[0] -%}
+    {%- set v = item[1] -%}
+  {%- endif %}
+  <div class="wl-kv__row">
+    <dt class="wl-kv__key">{{ k }}</dt>
+    <dd class="wl-kv__val">{{ v }}</dd>
+  </div>
+  {%- endfor %}
+</dl>
+{%- endmacro %}
+
+{% macro role_chips(roles, name=None, choices=()) -%}
+{%- if name %}
+<div class="wl-role-chips wl-role-chips--editable" role="group">
+  {%- for item in (choices or roles) %}
+  {%- if item is mapping %}
+    {%- set code = item.value if item.value is defined else item.id -%}
+    {%- set label = item.label -%}
+  {%- elif item is not string and item is sequence %}
+    {%- set code = item[0] -%}
+    {%- set label = item[1] -%}
+  {%- else %}
+    {%- set code = item -%}
+    {%- set label = ROLE_LABELS.get(item, item) -%}
+  {%- endif %}
+  <label class="wl-role-chip wl-role-chip--check">
+    <input type="checkbox" name="{{ name }}" value="{{ code }}"{% if code in roles %} checked{% endif %}>
+    <span>{{ label }}</span>
+  </label>
+  {%- endfor %}
+</div>
+{%- else %}
+<div class="wl-role-chips">
+  {%- for item in roles %}
+  {%- set label = ROLE_LABELS.get(item, item) if item is string else item.label -%}
+  <span class="wl-role-chip">{{ label }}</span>
+  {%- endfor %}
+</div>
+{%- endif %}
+{%- endmacro %}

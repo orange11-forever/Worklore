@@ -1,0 +1,33 @@
+{% macro _render_action(action, cls='wl-btn wl-btn--secondary') -%}
+{%- if action is mapping -%}
+<a class="{{ cls }}" href="{{ action.href }}">{{ action.label }}</a>
+{%- elif action is not string and action is sequence -%}
+<a class="{{ cls }}" href="{{ action[1] }}">{{ action[0] }}</a>
+{%- else -%}
+{{ action }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro empty_state(text, action=None) -%}
+<div class="wl-empty">
+  <p class="wl-empty__text">{{ text }}</p>
+  {%- if action %}
+  <div class="wl-empty__action">{{ _render_action(action) }}</div>
+  {%- endif %}
+</div>
+{%- endmacro %}
+
+{% macro banner(kind, text, action=None) -%}
+{%- set aliases = {'error': 'bad', 'info': 'neutral'} -%}
+{%- set valid = ('warn', 'bad', 'ok', 'human', 'agent', 'neutral') -%}
+{%- set mapped = aliases.get(kind, kind) -%}
+{%- set k = mapped if mapped in valid else 'neutral' -%}
+{%- set icon = 'check' if k == 'ok' else 'alert' -%}
+<div class="wl-banner wl-banner--{{ k }}" role="{{ 'alert' if k == 'bad' else 'status' }}">
+  <svg class="wl-icon wl-banner__icon" aria-hidden="true"><use href="/static/ui/icons.svg#{{ icon }}"></use></svg>
+  <span class="wl-banner__text">{{ text }}</span>
+  {%- if action %}
+  <span class="wl-banner__action">{{ _render_action(action, 'wl-banner__link') }}</span>
+  {%- endif %}
+</div>
+{%- endmacro %}

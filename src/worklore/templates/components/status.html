@@ -1,0 +1,5 @@
+{% macro status_chip(state, label) -%}
+{%- set valid = ('ok', 'bad', 'warn', 'human', 'agent', 'neutral') -%}
+{%- set s = state if state in valid else 'neutral' -%}
+<span class="wl-chip wl-chip--{{ s }}"><span class="wl-chip__dot" aria-hidden="true"></span><span class="wl-chip__label">{{ label }}</span></span>
+{%- endmacro %}

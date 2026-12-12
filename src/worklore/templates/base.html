@@ -1,0 +1,63 @@
+{% from "components/nav.html" import sidebar %}
+{% from "components/data.html" import role_chips %}
+<!doctype html>
+<html lang="zh-CN" data-theme="{{ shell.theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ shell.csrf_token }}">
+  <title>{% block title %}Worklore{% endblock %}</title>
+  <link rel="icon" href="/brand/worklore-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/ui/worklore.css">
+</head>
+<body data-actor-id="{{ shell.actor_id or '' }}" data-org-id="{{ shell.org.id if shell.org else '' }}" data-context-version="{{ shell.context_version if shell.context_version is not none else '' }}">
+  <div id="wl-live" class="wl-sr-only" aria-live="polite"></div>
+
+  <div class="wl-app">
+    {{ sidebar(shell, org_switch_action=org_switch_action | default('/session/organization', true)) }}
+
+    <div class="wl-workspace">
+      {%- if shell.demo %}
+      <div class="wl-banner wl-banner--warn wl-demo-bar" role="status">
+        <svg class="wl-icon wl-banner__icon" aria-hidden="true"><use href="/static/ui/icons.svg#alert"></use></svg>
+        <span class="wl-banner__text">演示数据 · 结果为预设</span>
+      </div>
+      {%- endif %}
+
+      <div class="wl-banner wl-banner--warn wl-stale-bar" data-stale-banner role="alert" hidden>
+        <svg class="wl-icon wl-banner__icon" aria-hidden="true"><use href="/static/ui/icons.svg#alert"></use></svg>
+        <span class="wl-banner__text" data-stale-text>你已在其他标签页切换组织，这个页面已过期。</span>
+        <span class="wl-banner__action"><a class="wl-banner__link" href="/">在当前组织中重新载入</a></span>
+      </div>
+
+      <header class="wl-topbar{% if shell.current == 'private' %} wl-topbar--subtle{% endif %}">
+        <div class="wl-breadcrumbs">{% block breadcrumbs %}{% endblock %}</div>
+        <div class="wl-topbar__end">
+          {%- if shell.project_roles %}
+          {{ role_chips(shell.project_roles) }}
+          {%- endif %}
+          <div class="wl-page-actions">{% block page_actions %}{% endblock %}</div>
+        </div>
+      </header>
+
+      {%- set _tabs %}{% block tabs %}{% endblock %}{% endset %}
+      <div class="wl-tabs" id="wl-tabs" role="tablist"{% if not (_tabs | trim) %} hidden{% endif %}>{{ _tabs }}</div>
+
+      {%- set _inspector %}{% block inspector %}{% endblock %}{% endset %}
+      <div class="wl-stage">
+        <main class="wl-main" id="wl-main">{% block main %}{% endblock %}</main>
+        <aside class="wl-inspector" id="wl-inspector" aria-label="检查面板"{% if not (_inspector | trim) %} hidden{% endif %}>{{ _inspector }}</aside>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="wl-jump" class="wl-dialog wl-jump" aria-label="快速跳转">
+    <div class="wl-jump__head">
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#search"></use></svg>
+      <input class="wl-input wl-jump__input" type="search" name="q" autocomplete="off" placeholder="输入名称、编号或命令…" aria-label="快速跳转搜索" autofocus>
+      <kbd class="wl-kbd">Esc</kbd>
+    </div>
+    <div class="wl-jump__results" data-jump-results role="listbox"></div>
+  </dialog>
+</body>
+</html>

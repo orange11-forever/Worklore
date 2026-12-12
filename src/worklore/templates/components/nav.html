@@ -1,0 +1,235 @@
+{% from "components/identity.html" import avatar %}
+
+{% set ORG_ROLES = {'owner': '所有者', 'admin': '管理员', 'member': '成员'} %}
+{% set ORG_STATUSES = {'active': '在用', 'suspended': '已暂停', 'removed': '已移除'} %}
+{% set PROJECT_SECTIONS = {
+  'overview': ('概览', ''),
+  'briefs': ('需求', '/briefs'),
+  'tasks': ('任务', '/tasks'),
+  'knowledge': ('经验', '/knowledge'),
+  'activity': ('活动', '/activity'),
+  'members': ('成员', '/members'),
+} %}
+
+{% macro org_switcher(shell, org_switch_action='/session/organization') -%}
+<details class="wl-menu wl-org-switcher">
+  {%- if shell.org %}
+  {%- set cur_role = ORG_ROLES.get(shell.org.role, shell.org.role) -%}
+  <summary class="wl-org-switcher__summary" data-org-switcher title="{{ shell.org.name }} · {{ cur_role }}">
+    <span class="wl-org-switcher__name wl-truncate">{{ shell.org.name }}</span>
+    <span class="wl-org-switcher__role">{{ cur_role }}</span>
+    <svg class="wl-icon wl-org-switcher__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
+  </summary>
+  {%- else %}
+  <summary class="wl-org-switcher__summary wl-org-switcher__summary--empty" data-org-switcher title="还没有组织">
+    <span class="wl-org-switcher__name wl-truncate">还没有组织</span>
+    <svg class="wl-icon wl-org-switcher__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-down"></use></svg>
+  </summary>
+  {%- endif %}
+  <div class="wl-menu__panel">
+    {%- if shell.orgs %}
+    <form class="wl-org-form" method="post" action="{{ org_switch_action }}" data-org-switch>
+      <input type="hidden" name="csrf_token" value="{{ shell.csrf_token }}">
+      {%- if shell.context_version is not none %}
+      <input type="hidden" name="context_version" value="{{ shell.context_version }}">
+      {%- endif %}
+      {%- for o in shell.orgs %}
+      {%- set o_role = ORG_ROLES.get(o.role, o.role) -%}
+      {%- set o_status = ORG_STATUSES.get(o.status, o.status) -%}
+      <button type="submit" class="wl-menu__item wl-org-option{% if shell.org and o.id == shell.org.id %} is-current{% endif %}" name="org_id" value="{{ o.id }}" data-org-name="{{ o.name }}" title="{{ o.name }}"{% if o.status != 'active' %} disabled{% endif %}>
+        <span class="wl-org-option__name wl-truncate">{{ o.name }}</span>
+        <span class="wl-org-option__meta">{{ o_role }}{% if o.status != 'active' %} · {{ o_status }}{% endif %}</span>
+        {%- if o.pending %}
+        <span class="wl-pending-dot" aria-label="有待决定事项" title="有待决定事项"></span>
+        {%- endif %}
+      </button>
+      {%- endfor %}
+    </form>
+    <div class="wl-menu__sep" role="separator"></div>
+    {%- endif %}
+    <a class="wl-menu__item" href="/organizations/new">
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#plus"></use></svg>
+      <span>创建组织</span>
+    </a>
+    <a class="wl-menu__item" href="/join">
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#external"></use></svg>
+      <span>输入邀请码</span>
+    </a>
+  </div>
+</details>
+{%- endmacro %}
+
+{% macro account_menu(shell) -%}
+{%- set me = {'display_name': shell.display_name, 'username': shell.username, 'kind': 'human', 'owner_name': none, 'departed': false} -%}
+<details class="wl-menu wl-account-menu">
+  <summary class="wl-account-menu__summary" data-account-menu title="{{ shell.display_name }} (@{{ shell.username }})">
+    {{ avatar(me) }}
+    <span class="wl-account-menu__text">
+      <span class="wl-account-menu__name wl-truncate">{{ shell.display_name }}</span>
+      <span class="wl-account-menu__user wl-truncate">@{{ shell.username }}</span>
+    </span>
+    <svg class="wl-icon wl-account-menu__gear" aria-hidden="true"><use href="/static/ui/icons.svg#settings"></use></svg>
+  </summary>
+  <div class="wl-menu__panel wl-menu__panel--up">
+    <a class="wl-menu__item" href="/account">
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#settings"></use></svg>
+      <span>账号设置</span>
+    </a>
+    <div class="wl-menu__sep" role="separator"></div>
+    <form class="wl-theme-form" method="get" action="/preferences/theme" data-theme-menu>
+      <input type="hidden" name="next" value="{{ request.url.path if request is defined and request else ('/inbox' if shell.org else '/') }}">
+      <span class="wl-menu__heading">外观主题</span>
+      <div class="wl-theme-choices">
+        <button type="submit" class="wl-theme-btn{% if shell.theme == 'light' %} is-active{% endif %}" name="theme" value="light"{% if shell.theme == 'light' %} aria-pressed="true"{% endif %}>
+          <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#sun"></use></svg>
+          <span>浅色</span>
+        </button>
+        <button type="submit" class="wl-theme-btn{% if shell.theme == 'dark' %} is-active{% endif %}" name="theme" value="dark"{% if shell.theme == 'dark' %} aria-pressed="true"{% endif %}>
+          <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#moon"></use></svg>
+          <span>深色</span>
+        </button>
+        <button type="submit" class="wl-theme-btn{% if shell.theme == 'system' %} is-active{% endif %}" name="theme" value="system"{% if shell.theme == 'system' %} aria-pressed="true"{% endif %}>
+          <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#monitor"></use></svg>
+          <span>跟随系统</span>
+        </button>
+      </div>
+    </form>
+    <div class="wl-menu__sep" role="separator"></div>
+    <button type="button" class="wl-menu__item wl-menu__item--danger" data-logout>
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#log-out"></use></svg>
+      <span>退出登录</span>
+    </button>
+  </div>
+</details>
+{%- endmacro %}
+
+{% macro sidebar(shell, org_switch_action='/session/organization') -%}
+<nav class="wl-sidebar" aria-label="主导航">
+  <div class="wl-sidebar__top">
+    <div class="wl-sidebar__brand-row">
+      <a class="wl-sidebar__logo" href="/" aria-label="Worklore">
+        <span class="wl-brand wl-brand-tile" aria-hidden="true">
+          <img src="/brand/worklore-mark.svg" width="18" height="18" alt="">
+        </span>
+      </a>
+      {{ org_switcher(shell, org_switch_action=org_switch_action) }}
+    </div>
+    {%- if shell.org %}
+    <button type="button" class="wl-jump-btn" data-jump-open>
+      <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#search"></use></svg>
+      <span class="wl-jump-btn__label">跳转…</span>
+      <kbd class="wl-kbd">Ctrl K</kbd>
+    </button>
+    {%- endif %}
+  </div>
+
+  {%- if shell.org %}
+  <div class="wl-sidebar__body">
+    {%- set has_personal = ('inbox' in shell.entries) or ('work' in shell.entries) or ('private' in shell.entries) -%}
+    {%- if has_personal %}
+    <div class="wl-nav-group">
+      {%- if 'inbox' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'inbox' %} is-current{% endif %}" href="/inbox"{% if shell.current == 'inbox' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#inbox"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">收件箱</span>
+        {%- if shell.inbox_count > 0 %}
+        <span class="wl-inbox-badge">{{ shell.inbox_count }}</span>
+        {%- endif %}
+      </a>
+      {%- endif %}
+      {%- if 'work' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'work' %} is-current{% endif %}" href="/me/work"{% if shell.current == 'work' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#work"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">我的工作</span>
+      </a>
+      {%- endif %}
+      {%- if 'private' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'private' %} is-current{% endif %}" href="/private"{% if shell.current == 'private' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#lock"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">私人空间</span>
+      </a>
+      {%- endif %}
+    </div>
+    {%- endif %}
+
+    <div class="wl-nav-group">
+      <div class="wl-nav-group__head">
+        <span class="wl-nav-group__title">项目</span>
+        {%- if 'project.create' in shell.entries %}
+        <a class="wl-icon-btn" href="/projects/new" aria-label="新建项目" title="新建项目">
+          <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#plus"></use></svg>
+        </a>
+        {%- endif %}
+      </div>
+      {%- if shell.projects %}
+      {%- for proj in shell.projects %}
+      {%- set proj_prefix = 'project:' ~ proj.id -%}
+      {%- set in_proj = (shell.current == proj_prefix) or shell.current.startswith(proj_prefix ~ ':') -%}
+      <details class="wl-nav-project" data-collapsible data-key="nav:{{ shell.org.id }}:{{ proj.id }}"{% if in_proj or loop.first %} open{% endif %}>
+        <summary class="wl-nav-project__summary" title="{{ proj.name }}">
+          <svg class="wl-icon wl-nav-project__chevron" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-right"></use></svg>
+          <span class="wl-nav-project__name wl-truncate">{{ proj.name }}</span>
+        </summary>
+        <ul class="wl-nav-sublist">
+          {%- if proj.sections %}
+          {%- for sec in proj.sections %}
+          {%- set info = PROJECT_SECTIONS.get(sec, (sec, '/' ~ sec)) -%}
+          {%- set sec_url = '/projects/' ~ proj.id ~ info[1] -%}
+          {%- set is_sec_cur = (shell.current == proj_prefix ~ ':' ~ sec) or (sec == 'overview' and shell.current == proj_prefix) -%}
+          <li>
+            <a class="wl-nav-subitem{% if is_sec_cur %} is-current{% endif %}" href="{{ sec_url }}"{% if is_sec_cur %} aria-current="page"{% endif %}>
+              <span class="wl-truncate">{{ info[0] }}</span>
+            </a>
+          </li>
+          {%- endfor %}
+          {%- else %}
+          <li>
+            <a class="wl-nav-subitem{% if shell.current == proj_prefix %} is-current{% endif %}" href="/projects/{{ proj.id }}"{% if shell.current == proj_prefix %} aria-current="page"{% endif %}>
+              <span class="wl-truncate">概览</span>
+            </a>
+          </li>
+          {%- endif %}
+        </ul>
+      </details>
+      {%- endfor %}
+      {%- else %}
+      <p class="wl-nav-empty">暂无可见项目</p>
+      {%- endif %}
+    </div>
+
+    {%- set has_org_nav = ('org.members' in shell.entries) or ('org.agents' in shell.entries) or ('org.settings' in shell.entries) -%}
+    {%- if has_org_nav %}
+    <div class="wl-nav-group">
+      <div class="wl-nav-group__head">
+        <span class="wl-nav-group__title">组织</span>
+      </div>
+      {%- if 'org.members' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'org.members' %} is-current{% endif %}" href="/org/members"{% if shell.current == 'org.members' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#users"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">成员</span>
+      </a>
+      {%- endif %}
+      {%- if 'org.agents' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'org.agents' %} is-current{% endif %}" href="/org/agents"{% if shell.current == 'org.agents' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#bot"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">智能体</span>
+      </a>
+      {%- endif %}
+      {%- if 'org.settings' in shell.entries %}
+      <a class="wl-nav-item{% if shell.current == 'org.settings' %} is-current{% endif %}" href="/org/settings"{% if shell.current == 'org.settings' %} aria-current="page"{% endif %}>
+        <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#settings"></use></svg>
+        <span class="wl-nav-item__label wl-truncate">组织设置</span>
+      </a>
+      {%- endif %}
+    </div>
+    {%- endif %}
+  </div>
+  {%- else %}
+  <div class="wl-sidebar__body"></div>
+  {%- endif %}
+
+  <div class="wl-sidebar__footer">
+    {{ account_menu(shell) }}
+  </div>
+</nav>
+{%- endmacro %}
