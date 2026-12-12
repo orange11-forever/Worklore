@@ -1,0 +1,265 @@
+import json
+from contextlib import contextmanager
+from datetime import timedelta
+from hmac import compare_digest, digest
+from secrets import token_bytes
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from psycopg.types.json import Jsonb
+
+from worklore.db import Tx
+from worklore.identity.commands import Command, expect_version
+from worklore.identity.policy import (
+    DRAFT_READ, PERSONAL_MODEL, PREPARE_BRIEF, SHAREABLE, PolicyDenied,
+    owned_draft, project_scope, record_denial, selected_fields,
+)
+from worklore.identity.session import SESSION_COOKIE, Actor, Session, check_write, find_session
+
+
+def _snapshot(tx: Tx, owner: Actor, draft, fields: list[str], project_id: UUID) -> UUID:
+    return tx.execute(
+        """INSERT INTO project_shares (org_id, project_id, owner_id, source_draft_id, source_version, fields)
+           VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+        (owner.org_id, project_id, owner.id, draft["id"], draft["version"],
+         Jsonb({field: draft[field] for field in fields})),
+    ).fetchone()["id"]
+
+
+def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id: UUID) -> UUID:
+    draft = owned_draft(tx, owner, draft_id)
+    project_scope(tx, owner.org_id, owner.id, project_id)
+    return _snapshot(tx, owner, draft, selected_fields(fields), project_id)
+
+
+@contextmanager
+def _access(tx: Tx, actor: Actor, action: str, resource_id: UUID | None = None,
+            project_id: UUID | None = None):
+    try:
+        with tx.transaction():
+            yield
+    except PolicyDenied as exc:
+        record_denial(tx, actor, action, exc.reason, resource_id, project_id)
+        tx.commit()
+        raise
+
+
+def _draft_page(draft_id: UUID) -> RedirectResponse:
+    return RedirectResponse(f"/private?draft_id={draft_id}", 303)
+
+
+def _preview_signature(key: bytes, session: Session, command: Command, project, values: dict[str, str]) -> str:
+    # Rejoining creates a fresh membership identity, even when the role matches.
+    message = json.dumps([
+        session.csrf_token, str(command.actor.org_id), str(command.actor.id), session.actor_version,
+        str(command.id), command.digest, str(project["membership_id"]), project["role"],
+        project["version"], project["name"], values,
+    ], sort_keys=True, separators=(",", ":")).encode()
+    return digest(key, message, "sha256").hex()
+
+
+def _private_context(tx: Tx, actor: Actor) -> dict:
+    params = (actor.org_id, actor.id)
+    drafts = tx.execute(
+        """SELECT id, goal FROM private_drafts WHERE org_id = %s AND owner_id = %s
+           ORDER BY created_at DESC, id""", params,
+    ).fetchall()
+    projects = tx.execute(
+        """SELECT p.id, p.name FROM projects AS p
+           JOIN project_members AS m ON m.project_id = p.id AND m.org_id = p.org_id
+           WHERE m.org_id = %s AND m.actor_id = %s AND m.role IN ('owner', 'technical')
+           ORDER BY p.name, p.id""", params,
+    ).fetchall()
+    assistants = tx.execute(
+        """SELECT id, display_name FROM actors WHERE org_id = %s AND owner_id = %s
+             AND kind = 'personal' AND enabled ORDER BY display_name, id""", params,
+    ).fetchall()
+    shares = tx.execute(
+        """SELECT s.id, s.fields, s.created_at, p.name, a.display_name FROM project_shares AS s
+           JOIN projects AS p ON p.id = s.project_id AND p.org_id = s.org_id
+           JOIN project_members AS m ON m.project_id = s.project_id AND m.org_id = s.org_id
+           LEFT JOIN actors AS a ON a.id = s.owner_id AND a.org_id = s.org_id
+           WHERE s.org_id = %s AND m.actor_id = %s ORDER BY s.created_at DESC, s.id""", params,
+    ).fetchall()
+    return {"drafts": drafts, "projects": projects, "assistants": assistants, "shares": shares}
+
+
+Version = Annotated[int, Form(ge=1)]
+CommandID = Annotated[UUID, Form()]
+Fields = Annotated[list[str], Form()]
+Csrf = Annotated[str | None, Form()]
+
+
+def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
+    preview_key = token_bytes(32)
+
+    @app.get("/private")
+    def private_page(request: Request, draft_id: UUID | None = None, project_id: UUID | None = None,
+                     fields: Annotated[list[str] | None, Query()] = None):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
+            if session is None:
+                return RedirectResponse("/", 303)
+            actor = session.actor
+            context = _private_context(tx, actor)
+            draft = preview = None
+            grants = []
+            if draft_id is not None:
+                with _access(tx, actor, DRAFT_READ, draft_id, project_id):
+                    draft = owned_draft(tx, actor, draft_id)
+                grants = tx.execute(
+                    """SELECT g.*, a.display_name, p.name AS project_name,
+                              g.expires_at <= clock_timestamp() AS expired
+                       FROM private_grants AS g JOIN projects AS p ON p.id = g.project_id
+                       JOIN actors AS a ON a.id = g.assistant_id WHERE g.draft_id = %s
+                       ORDER BY g.created_at DESC, g.id""", (draft_id,),
+                ).fetchall()
+                if project_id is not None:
+                    with _access(tx, actor, "share.preview", draft_id, project_id):
+                        project = project_scope(tx, actor.org_id, actor.id, project_id)
+                        selection = selected_fields(fields or [])
+                    command = Command.prepare(actor, uuid4(), "share.publish",
+                                              [draft_id, project_id, draft["version"], selection])
+                    values = {field: draft[field] for field in selection}
+                    preview = {
+                        "project_id": project_id, "project_name": project["name"],
+                        "values": values, "command_id": command.id,
+                        "token": _preview_signature(preview_key, session, command, project, values),
+                    }
+        return templates.TemplateResponse(request, "private.html", context | {
+            "session": session, "draft": draft, "preview": preview, "grants": grants,
+            "labels": SHAREABLE, "uuid4": uuid4,
+        })
+
+    @app.post("/drafts")
+    def create_draft(request: Request, command_id: CommandID, expected_version: Version,
+                     goal: Annotated[str, Form(min_length=1, max_length=4000)],
+                     checks: Annotated[str, Form(max_length=4000)] = "",
+                     technical_agreement: Annotated[str, Form(max_length=4000)] = "",
+                     private_note: Annotated[str, Form(max_length=4000)] = "", csrf_token: Csrf = None):
+        if not goal.strip():
+            raise HTTPException(422, "请填写草稿目标")
+        with app.state.transaction() as tx:
+            session = check_write(tx, request, csrf_token, lock=True)
+            actor = session.actor
+            values = [goal, checks, technical_agreement, private_note]
+            command = Command.prepare(actor, command_id, "draft.create", [expected_version, values])
+            result_id = command.replay(tx)
+            if result_id is None:
+                expect_version(1, expected_version)
+                row = tx.execute(
+                    """INSERT INTO private_drafts (org_id, owner_id, goal, checks, technical_agreement, private_note)
+                       VALUES (%s, %s, %s, %s, %s, %s) RETURNING id, version""",
+                    (actor.org_id, actor.id, *values),
+                ).fetchone()
+                result_id = command.record(tx, row["id"], row["version"], {
+                    "role": "draft_owner", "actor_version": session.actor_version,
+                })
+        return _draft_page(result_id)
+
+    @app.post("/grants")
+    def create_grant(request: Request, command_id: CommandID, expected_version: Version,
+                     draft_id: Annotated[UUID, Form()], project_id: Annotated[UUID, Form()],
+                     assistant_id: Annotated[UUID, Form()], fields: Fields,
+                     minutes: Annotated[int, Form(ge=1, le=1440)],
+                     call_limit: Annotated[int, Form(ge=1, le=20)],
+                     decision: Annotated[Literal["allow", "deny"], Form()] = "allow", csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            session = check_write(tx, request, csrf_token, lock=True)
+            actor = session.actor
+            with _access(tx, actor, "grant.create", draft_id, project_id):
+                draft = owned_draft(tx, actor, draft_id, exclusive=True)
+                selection = selected_fields(fields)
+                command = Command.prepare(actor, command_id, "grant.create", [
+                    draft_id, project_id, assistant_id, expected_version, selection, minutes, call_limit, decision,
+                ])
+                if command.replay(tx) is None:
+                    expect_version(draft["version"], expected_version)
+                    project = project_scope(tx, actor.org_id, actor.id, project_id)
+                    assistant = tx.execute(
+                        """SELECT id, version FROM actors WHERE id = %s AND org_id = %s AND owner_id = %s
+                             AND kind = 'personal' AND enabled FOR SHARE""",
+                        (assistant_id, actor.org_id, actor.id),
+                    ).fetchone()
+                    if assistant is None:
+                        raise PolicyDenied("recipient_unavailable", missing=True)
+                    if decision == "allow" and call_limit > project["tool_call_limit"]:
+                        raise PolicyDenied("project_budget_exceeded")
+                    if decision == "allow":
+                        tx.execute(
+                            """UPDATE private_grants SET revoked_at = clock_timestamp(), version = version + 1
+                               WHERE draft_id = %s AND assistant_id = %s AND project_id = %s
+                                 AND org_id = %s AND owner_id = %s AND decision = 'allow' AND revoked_at IS NULL""",
+                            (draft_id, assistant_id, project_id, actor.org_id, actor.id),
+                        )
+                    row = tx.execute(
+                        """INSERT INTO private_grants
+                             (org_id, owner_id, draft_id, assistant_id, project_id, action, purpose, tool, fields,
+                              decision, call_limit, created_at, expires_at)
+                           SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, issued, issued + %s
+                           FROM (SELECT clock_timestamp() AS issued) AS time RETURNING id, version""",
+                        (actor.org_id, actor.id, draft_id, assistant_id, project_id, DRAFT_READ, PREPARE_BRIEF,
+                         PERSONAL_MODEL, selection, decision, call_limit, timedelta(minutes=minutes)),
+                    ).fetchone()
+                    command.record(tx, row["id"], row["version"], {
+                        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
+                        "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
+                        "recipient_version": assistant["version"],
+                    })
+        return _draft_page(draft_id)
+
+    @app.post("/shares")
+    def create_share(request: Request, command_id: CommandID, expected_version: Version,
+                     draft_id: Annotated[UUID, Form()], project_id: Annotated[UUID, Form()], fields: Fields,
+                     preview_token: Annotated[str, Form(max_length=64)], csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            session = check_write(tx, request, csrf_token, lock=True)
+            actor = session.actor
+            with _access(tx, actor, "share.publish", draft_id, project_id):
+                draft = owned_draft(tx, actor, draft_id)
+                selection = selected_fields(fields)
+                command = Command.prepare(actor, command_id, "share.publish",
+                                          [draft_id, project_id, expected_version, selection])
+                if command.replay(tx) is None:
+                    project = project_scope(tx, actor.org_id, actor.id, project_id)
+                    expect_version(draft["version"], expected_version)
+                    values = {field: draft[field] for field in selection}
+                    if not preview_token.isascii() or not compare_digest(
+                        preview_token, _preview_signature(preview_key, session, command, project, values)
+                    ):
+                        raise PolicyDenied("preview_required")
+                    share_id = _snapshot(tx, actor, draft, selection, project_id)
+                    command.record(tx, share_id, 1, {
+                        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
+                        "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
+                    })
+        return _draft_page(draft_id)
+
+    @app.post("/grants/{grant_id}/revoke")
+    def revoke_grant(request: Request, grant_id: UUID, command_id: CommandID, expected_version: Version,
+                     csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            session = check_write(tx, request, csrf_token, lock=True)
+            actor = session.actor
+            with _access(tx, actor, "grant.revoke", grant_id):
+                command = Command.prepare(actor, command_id, "grant.revoke", [grant_id, expected_version])
+                replay = command.replay(tx)
+                grant = tx.execute(
+                    """SELECT draft_id, version, revoked_at FROM private_grants
+                       WHERE id = %s AND org_id = %s AND owner_id = %s FOR UPDATE""",
+                    (grant_id, actor.org_id, actor.id),
+                ).fetchone()
+                if grant is None:
+                    raise PolicyDenied("grant_unavailable", missing=True)
+                if replay is None:
+                    expect_version(grant["version"], expected_version)
+                    version = grant["version"]
+                    if grant["revoked_at"] is None:
+                        version += 1
+                        tx.execute("UPDATE private_grants SET revoked_at = clock_timestamp(), version = %s WHERE id = %s",
+                                   (version, grant_id))
+                    command.record(tx, grant_id, version, {"role": "draft_owner", "actor_version": session.actor_version})
+        return _draft_page(grant["draft_id"])

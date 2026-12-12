@@ -166,10 +166,36 @@ input {
 .agent-state { display: block; color: var(--muted); }
 .agent-state.available { color: #20664f; }
 
+.private-layout { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 3fr); gap: 24px; }
+.private-panel { padding: 19px; overflow-wrap: anywhere; }
+.private-form { display: grid; gap: 8px; }
+.private-form button { justify-self: start; margin-top: 8px; }
+.private-form :is(select, textarea) {
+    border: 1px solid #c6d1e3;
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+}
+.private-form textarea { width: 100%; resize: vertical; }
+.private-form input[type="number"] { width: 120px; }
+.private-fields { margin: 6px 0; padding: 4px 12px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.private-fields label { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; }
+.private-fields input { min-height: 18px; }
+.private-values { margin: 12px 0; }
+.private-values:first-child { margin-top: 0; }
+.private-values dt { margin-top: 12px; font-size: .875rem; font-weight: 650; color: var(--muted); }
+.private-values dd { margin: 2px 0 0; white-space: pre-wrap; }
+.private-actions { display: flex; flex-wrap: wrap; align-items: center; margin-top: 12px; gap: 12px; }
+.private-drafts { margin: 12px 0 0; padding-left: 20px; }
+.private-drafts li + li { margin-top: 8px; }
+
 @media (max-width: 660px) {
     .login-shell { grid-template-columns: 1fr; max-width: 440px; }
     .login-brand { display: none; }
     .mobile-brand { display: block; margin-bottom: 22px; }
+    .private-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 @media (max-width: 400px) {
     .shell { width: calc(100% - 24px); }

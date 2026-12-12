@@ -112,3 +112,12 @@ def current_actor(request: Request) -> Actor:
     if session is None:
         raise HTTPException(401, "请先登录")
     return session.actor
+
+
+def check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = False) -> Session:
+    session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=lock)
+    if session is None:
+        raise HTTPException(401, "请先登录")
+    if not matches_csrf(session.csrf_token, csrf_token):
+        raise HTTPException(403, "页面会话已失效，请刷新后重试")
+    return session

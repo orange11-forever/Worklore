@@ -4,19 +4,20 @@ from secrets import token_urlsafe
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Form, Header, HTTPException, Request
+from fastapi import FastAPI, Form, Header, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from worklore.db import PACKAGE, ROOT, Tx, database_url, transaction
+from worklore.briefs.sharing import register_sharing
+from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.identity.admin import apply_admin_command
 from worklore.identity.session import (
     LOGIN_AGE,
     LOGIN_COOKIE,
     SESSION_AGE,
     SESSION_COOKIE,
-    Session,
+    check_write as _check_write,
     close_session,
     find_session,
     matches_csrf,
@@ -25,15 +26,6 @@ from worklore.identity.session import (
 
 
 ROLE_LABELS = {"owner": "项目负责人", "technical": "技术决策与验收"}
-
-
-def _check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = False) -> Session:
-    session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=lock)
-    if session is None:
-        raise HTTPException(401, "请先登录")
-    if not matches_csrf(session.csrf_token, csrf_token):
-        raise HTTPException(403, "页面会话已失效，请刷新后重试")
-    return session
 
 
 def create_app(*, dsn: str | None = None) -> FastAPI:
@@ -155,4 +147,5 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
             )
         return RedirectResponse("/", 303)
 
+    register_sharing(app, templates)
     return app
