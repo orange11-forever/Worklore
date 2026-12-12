@@ -1,0 +1,159 @@
+<style>
+  .pw{display:grid;gap:26px}
+  .po{border:2px solid transparent;border-radius:14px;padding:14px;cursor:pointer;background:var(--bg-secondary)}
+  .po.selected{border-color:#5b6cff}
+  .ph{display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap}
+  .ph b{font-size:18px}.ph span{color:var(--text-secondary);font-size:14px}
+  .sw{display:flex;gap:6px;margin-left:auto}
+  .sw i{width:22px;height:22px;border-radius:6px;display:block;border:1px solid #0001}
+  .pn{margin-top:10px;font-size:13px;color:var(--text-secondary)}
+
+  .k{--side-bg:#fff;--side-fg:#555;--side-on-bg:#eee;--side-on-fg:#111;--side-grp:#999;--bg:#fff;--fg:#111;--dim:#666;--line:#eee;--head-bg:#fafafa;--insp-bg:#fafafa;
+     --acc:#4f46e5;--acc-fg:#fff;--acc-bg:none;--agent:#7c3aed;--human:#f97316;--ok:#16a34a;--bad:#dc2626;--ok-bg:#dcfce7;--bad-bg:#fee2e2;--wait-bg:#ffedd5;--chip-agent:#ede9fe;--logo:#111;
+     border-radius:10px;overflow:hidden;height:360px;display:flex;font:11.5px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;background:var(--bg);color:var(--fg);box-shadow:0 1px 3px #0002}
+  .k .side{width:156px;background:var(--side-bg);color:var(--side-fg);padding:10px 8px;border-right:1px solid var(--line)}
+  .k .logo{color:var(--logo);font-weight:700;margin:2px 4px 12px;display:flex;align-items:center;gap:7px;font-size:13px}
+  .k .logo i{width:14px;height:14px;border-radius:4px;background:linear-gradient(135deg,#3b5bfd,#8b5cf6);position:relative}
+  .k .logo i:after{content:"";position:absolute;width:5px;height:5px;border-radius:50%;background:var(--human);top:-2px;left:4.5px}
+  .k .side div.it{padding:4px 7px;border-radius:6px;display:flex}
+  .k .side .on{background:var(--side-on-bg);color:var(--side-on-fg);font-weight:600}
+  .k .side .grp{margin:12px 7px 3px;font-size:10px;letter-spacing:.06em;color:var(--side-grp)}
+  .k .cnt{margin-left:auto;background:var(--human);color:#fff;border-radius:8px;padding:0 6px;font-size:10px;font-weight:600}
+  .k .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .k .bar{height:38px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 14px;color:var(--dim)}
+  .k .bar b{color:var(--fg)}
+  .k .mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:11px}
+  .k .id{color:var(--dim)}
+  .k .body{display:grid;grid-template-columns:1fr 220px;flex:1;min-height:0}
+  .k table{width:100%;border-collapse:collapse}
+  .k th{text-align:left;font-weight:500;color:var(--dim);padding:6px 12px;border-bottom:1px solid var(--line);background:var(--head-bg);font-size:11px}
+  .k td{padding:6px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+  .k tr.sel td{background:var(--sel,transparent)}
+  .k .who{display:inline-flex;align-items:center;gap:5px}
+  .k .av{width:15px;height:15px;border-radius:4px;background:var(--chip-agent);color:var(--agent);display:grid;place-items:center;font-size:9px;font-weight:700}
+  .k .av.h{border-radius:50%;background:var(--wait-bg);color:var(--human)}
+  .k .st{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:500}
+  .k .st:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .k .st.ok{background:var(--ok-bg);color:var(--ok)}.k .st.bad{background:var(--bad-bg);color:var(--bad)}.k .st.wait{background:var(--wait-bg);color:var(--human)}
+  .k .insp{border-left:1px solid var(--line);padding:12px;background:var(--insp-bg)}
+  .k .insp h5{margin:0 0 8px;font-size:12px;color:var(--fg)}
+  .k .kv{display:grid;grid-template-columns:54px 1fr;gap:4px 6px;color:var(--dim)}
+  .k .kv span:nth-child(even){color:var(--fg)}
+  .k .btn{margin-top:12px;background:var(--acc-bg,var(--acc));background:var(--acc-bg);background-color:var(--acc);color:var(--acc-fg);border-radius:6px;padding:6px 10px;display:block;text-align:center;font-weight:600}
+  .k .btn2{margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:5px 10px;display:block;text-align:center;color:var(--fg)}
+  .k .link{color:var(--acc)}
+
+  /* 1 浅色中性 */
+  .k1{--side-bg:#fafafa;--side-fg:#52525b;--side-on-bg:#fff;--side-on-fg:#18181b;--side-grp:#a1a1aa;--bg:#fff;--fg:#18181b;--dim:#71717a;--line:#ececef;--head-bg:#fff;--insp-bg:#fafafa;
+      --acc:#4353ff;--agent:#7c5cff;--human:#f26b1d;--ok:#15803d;--bad:#dc2626;--ok-bg:#f0fdf4;--bad-bg:#fef2f2;--wait-bg:#fff4ec;--chip-agent:#f1edff;--logo:#18181b;--sel:#f7f7fb}
+  .k1 .side .on{box-shadow:0 0 0 1px #ececef,0 1px 2px #0000000d}
+
+  /* 2 深色 */
+  .k2{--side-bg:#0e1015;--side-fg:#8b90a0;--side-on-bg:#1b1f2a;--side-on-fg:#f1f2f6;--side-grp:#565c6d;--bg:#0b0d11;--fg:#e8eaf0;--dim:#8b90a0;--line:#1e222c;--head-bg:#0e1015;--insp-bg:#0f1218;
+      --acc:#6c7bff;--agent:#a78bfa;--human:#ff8a3d;--ok:#4ade80;--bad:#f87171;--ok-bg:#4ade8014;--bad-bg:#f8717114;--wait-bg:#ff8a3d1a;--chip-agent:#a78bfa1f;--logo:#fff;--sel:#141824}
+
+  /* 3 品牌渐变 */
+  .k3{--side-bg:linear-gradient(180deg,#f5f6ff,#f7f4ff);--side-fg:#4b5170;--side-on-bg:#fff;--side-on-fg:#2a2fb8;--side-grp:#9aa0bf;--bg:#fcfcfe;--fg:#14172b;--dim:#646a86;--line:#e8e9f3;--head-bg:#f8f8fd;--insp-bg:#fff;
+      --acc:#4c5cff;--acc-bg:linear-gradient(135deg,#3b5bfd,#8b5cf6);--agent:#7c5cff;--human:#ff7a2f;--ok:#0f9f6e;--bad:#e5484d;--ok-bg:#e8f8f1;--bad-bg:#feeced;--wait-bg:#fff1e7;--chip-agent:#efeaff;--logo:#14172b;--sel:#f3f3ff}
+  .k3 .side{background:var(--side-bg)}
+  .k3 .side .on{box-shadow:0 1px 3px #3b47c71a;}
+  .k3 .btn{background:linear-gradient(135deg,#3b5bfd,#8b5cf6);box-shadow:0 4px 12px #5b5cf640}
+  .k3 .bar{background:#fffc;backdrop-filter:blur(6px)}
+</style>
+
+<h2>B 的配色：哪一种更“现代”？</h2>
+<p class="subtitle">布局都是 B：侧栏 + 表格 + 右侧检查面板。只换配色。品牌渐变（蓝→紫）收进标志和极少数主操作；橙色专门表示“需要真人决定”；紫色表示智能体。</p>
+
+<div class="pw">
+
+<div class="po option" data-choice="b1" onclick="toggleSelect(this)">
+  <div class="ph"><b>B1　浅色中性</b><span>近白底、锌灰中性色、细分隔线，只用一种靛蓝强调色</span>
+    <div class="sw"><i style="background:#fafafa"></i><i style="background:#18181b"></i><i style="background:#4353ff"></i><i style="background:#7c5cff"></i><i style="background:#f26b1d"></i></div></div>
+  <div class="k k1">
+    <div class="side">
+      <div class="logo"><i></i>Worklore</div>
+      <div class="it">收件箱<span class="cnt">2</span></div><div class="it">私人空间</div>
+      <div class="grp">任务看板试点</div>
+      <div class="it on">需求</div><div class="it">任务</div><div class="it">审批</div><div class="it">交付</div><div class="it">经验</div>
+    </div>
+    <div class="main">
+      <div class="bar"><b class="mono">WL-128</b><b>任务列表支持按负责人筛选</b><span style="margin-left:auto">基线 V1 · 4 项检查</span></div>
+      <div class="body">
+        <table>
+          <tr><th>编号</th><th>任务</th><th>执行者</th><th>状态</th><th>证据</th></tr>
+          <tr><td class="mono id">T-1</td><td>实现筛选</td><td><span class="who"><span class="av">研</span>研发</span></td><td><span class="st ok">R2 已交</span></td><td class="mono link">diff a41c</td></tr>
+          <tr><td class="mono id">T-2</td><td>编写用例</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">完成</span></td><td class="mono link">cases v2</td></tr>
+          <tr><td class="mono id">T-3</td><td>验证 R1</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st bad">3/4 退回</span></td><td class="mono link">rpt 0912</td></tr>
+          <tr><td class="mono id">T-4</td><td>验证 R2</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">4/4 通过</span></td><td class="mono link">rpt 0917</td></tr>
+          <tr class="sel"><td class="mono id">T-5</td><td>交付 PR</td><td><span class="who"><span class="av h">林</span>林悦</span></td><td><span class="st wait">待你审批</span></td><td class="mono">—</td></tr>
+        </table>
+        <div class="insp"><h5>审批 · T-5</h5>
+          <div class="kv"><span>仓库</span><span class="mono">task-board</span><span>分支</span><span class="mono">wl-128→main</span><span>提交</span><span class="mono">a41c9e2</span><span>报告</span><span class="mono">rpt 0917</span><span>申请</span><span>协调智能体</span></div>
+          <span class="btn">批准推送与 PR</span><span class="btn2">要求补充</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="pn">类似 Linear 浅色版、Vercel 控制台。最克制，长时间使用最不累；颜色几乎只留给状态，所以“谁在等你”最醒目。</p>
+</div>
+
+<div class="po option" data-choice="b2" onclick="toggleSelect(this)">
+  <div class="ph"><b>B2　深色</b><span>近黑底、低对比分隔、提亮的靛蓝和紫，状态色半透明</span>
+    <div class="sw"><i style="background:#0b0d11"></i><i style="background:#1b1f2a"></i><i style="background:#6c7bff"></i><i style="background:#a78bfa"></i><i style="background:#ff8a3d"></i></div></div>
+  <div class="k k2">
+    <div class="side">
+      <div class="logo"><i></i>Worklore</div>
+      <div class="it">收件箱<span class="cnt">2</span></div><div class="it">私人空间</div>
+      <div class="grp">任务看板试点</div>
+      <div class="it on">需求</div><div class="it">任务</div><div class="it">审批</div><div class="it">交付</div><div class="it">经验</div>
+    </div>
+    <div class="main">
+      <div class="bar"><b class="mono">WL-128</b><b>任务列表支持按负责人筛选</b><span style="margin-left:auto">基线 V1 · 4 项检查</span></div>
+      <div class="body">
+        <table>
+          <tr><th>编号</th><th>任务</th><th>执行者</th><th>状态</th><th>证据</th></tr>
+          <tr><td class="mono id">T-1</td><td>实现筛选</td><td><span class="who"><span class="av">研</span>研发</span></td><td><span class="st ok">R2 已交</span></td><td class="mono link">diff a41c</td></tr>
+          <tr><td class="mono id">T-2</td><td>编写用例</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">完成</span></td><td class="mono link">cases v2</td></tr>
+          <tr><td class="mono id">T-3</td><td>验证 R1</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st bad">3/4 退回</span></td><td class="mono link">rpt 0912</td></tr>
+          <tr><td class="mono id">T-4</td><td>验证 R2</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">4/4 通过</span></td><td class="mono link">rpt 0917</td></tr>
+          <tr class="sel"><td class="mono id">T-5</td><td>交付 PR</td><td><span class="who"><span class="av h">林</span>林悦</span></td><td><span class="st wait">待你审批</span></td><td class="mono">—</td></tr>
+        </table>
+        <div class="insp"><h5>审批 · T-5</h5>
+          <div class="kv"><span>仓库</span><span class="mono">task-board</span><span>分支</span><span class="mono">wl-128→main</span><span>提交</span><span class="mono">a41c9e2</span><span>报告</span><span class="mono">rpt 0917</span><span>申请</span><span>协调智能体</span></div>
+          <span class="btn">批准推送与 PR</span><span class="btn2">要求补充</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="pn">类似 Linear、Raycast 深色版。科技感最强；但白天办公、审阅长报告和差异时容易累，通常作为可切换主题，而不是唯一主题。</p>
+</div>
+
+<div class="po option" data-choice="b3" onclick="toggleSelect(this)">
+  <div class="ph"><b>B3　浅色 + 品牌渐变</b><span>带一点蓝紫色调的浅底，主操作用蓝→紫渐变，顶栏半透明</span>
+    <div class="sw"><i style="background:#f5f6ff"></i><i style="background:#14172b"></i><i style="background:linear-gradient(135deg,#3b5bfd,#8b5cf6)"></i><i style="background:#7c5cff"></i><i style="background:#ff7a2f"></i></div></div>
+  <div class="k k3">
+    <div class="side">
+      <div class="logo"><i></i>Worklore</div>
+      <div class="it">收件箱<span class="cnt">2</span></div><div class="it">私人空间</div>
+      <div class="grp">任务看板试点</div>
+      <div class="it on">需求</div><div class="it">任务</div><div class="it">审批</div><div class="it">交付</div><div class="it">经验</div>
+    </div>
+    <div class="main">
+      <div class="bar"><b class="mono">WL-128</b><b>任务列表支持按负责人筛选</b><span style="margin-left:auto">基线 V1 · 4 项检查</span></div>
+      <div class="body">
+        <table>
+          <tr><th>编号</th><th>任务</th><th>执行者</th><th>状态</th><th>证据</th></tr>
+          <tr><td class="mono id">T-1</td><td>实现筛选</td><td><span class="who"><span class="av">研</span>研发</span></td><td><span class="st ok">R2 已交</span></td><td class="mono link">diff a41c</td></tr>
+          <tr><td class="mono id">T-2</td><td>编写用例</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">完成</span></td><td class="mono link">cases v2</td></tr>
+          <tr><td class="mono id">T-3</td><td>验证 R1</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st bad">3/4 退回</span></td><td class="mono link">rpt 0912</td></tr>
+          <tr><td class="mono id">T-4</td><td>验证 R2</td><td><span class="who"><span class="av">测</span>测试</span></td><td><span class="st ok">4/4 通过</span></td><td class="mono link">rpt 0917</td></tr>
+          <tr class="sel"><td class="mono id">T-5</td><td>交付 PR</td><td><span class="who"><span class="av h">林</span>林悦</span></td><td><span class="st wait">待你审批</span></td><td class="mono">—</td></tr>
+        </table>
+        <div class="insp"><h5>审批 · T-5</h5>
+          <div class="kv"><span>仓库</span><span class="mono">task-board</span><span>分支</span><span class="mono">wl-128→main</span><span>提交</span><span class="mono">a41c9e2</span><span>报告</span><span class="mono">rpt 0917</span><span>申请</span><span>协调智能体</span></div>
+          <span class="btn">批准推送与 PR</span><span class="btn2">要求补充</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="pn">类似 Notion AI、Arc、Stripe 新版。品牌感最强、最有“AI 产品”的味道；渐变要严格控制在一两处，否则会显得花哨。</p>
+</div>
+
+</div>

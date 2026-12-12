@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import banner %}
+
+{% block title %}局部刷新片段 {{ n }} · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<a href="/dev/ui">界面样板</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">局部刷新片段 {{ n }}</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-gallery">
+  {{ banner("warn", "组件样板 · 虚构数据") }}
+  <section id="fragment" class="wl-panel">
+    {% block fragment %}
+    <h2 tabindex="-1">片段 {{ n }}</h2>
+    <p class="wl-muted">当前处于第 {{ n }} 个局部刷新片段。点击下方链接将在开启脚本时局部替换本区块，关闭脚本时整页跳转。</p>
+    <div class="wl-gallery__row">
+      {% for k in (1, 2, 3) %}
+      <a class="wl-btn {{ 'wl-btn--primary' if k == n else 'wl-btn--secondary' }}" href="/dev/ui/fragment/{{ k }}" data-swap="#fragment"{% if k == n %} aria-current="page"{% endif %}>片段 {{ k }}</a>
+      {% endfor %}
+    </div>
+    {% endblock %}
+  </section>
+</div>
+{% endblock %}

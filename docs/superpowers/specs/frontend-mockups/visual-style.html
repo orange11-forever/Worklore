@@ -1,0 +1,198 @@
+<style>
+  .vs-wrap{display:grid;gap:28px}
+  .vs-opt{border:2px solid transparent;border-radius:14px;padding:14px;cursor:pointer;background:var(--bg-secondary)}
+  .vs-opt.selected{border-color:var(--accent,#3155d8)}
+  .vs-head{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}
+  .vs-head b{font-size:18px}.vs-head span{color:var(--text-secondary);font-size:14px}
+  .vs-notes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;font-size:13px;color:var(--text-secondary)}
+  .vs-notes strong{color:var(--text-primary)}
+  .shot{border-radius:10px;overflow:hidden;height:360px;display:flex;font-size:12px;line-height:1.5;box-shadow:0 1px 3px #0002}
+
+  /* A 沉静工作台 */
+  .a{background:#f4f6fb;color:#162744;font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+  .a .side{width:170px;background:#fff;border-right:1px solid #dce3f0;padding:14px 10px}
+  .a .logo{font-weight:700;color:#3155d8;margin-bottom:14px;display:flex;gap:6px;align-items:center}
+  .a .logo i{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,#3155d8,#7959e8)}
+  .a .nav div{padding:6px 8px;border-radius:7px;color:#53647f}
+  .a .nav .on{background:#edf2ff;color:#3155d8;font-weight:600}
+  .a .nav .badge{float:right;background:#f68037;color:#fff;border-radius:9px;padding:0 6px;font-size:10px}
+  .a .main{flex:1;padding:18px 22px;overflow:hidden}
+  .a .crumb{color:#53647f;font-size:11px}
+  .a h4{margin:4px 0 12px;font-size:17px}
+  .a .grid{display:grid;grid-template-columns:1.5fr 1fr;gap:12px}
+  .a .card{background:#fff;border:1px solid #dce3f0;border-radius:12px;padding:12px 14px}
+  .a .step{display:flex;gap:9px;padding:6px 0;align-items:center}
+  .a .dot{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700}
+  .a .ag{background:#f1ebfb;color:#7853b8}.a .hu{background:#ffeadc;color:#ae5926}
+  .a .pill{margin-left:auto;padding:1px 8px;border-radius:10px;font-size:11px}
+  .a .bad{background:#fdecea;color:#a3361f}.a .ok{background:#e3f4ee;color:#0b6b52}.a .wait{background:#fff1e6;color:#b4581b}
+  .a .btn{display:inline-block;margin-top:10px;background:#3155d8;color:#fff;border-radius:8px;padding:6px 12px;font-weight:600}
+  .a .btn2{display:inline-block;margin-top:10px;margin-left:6px;border:1px solid #c6d1e3;border-radius:8px;padding:5px 11px}
+
+  /* B 高密度控制台 */
+  .b{background:#fff;color:#1c2433;font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-size:11.5px}
+  .b .side{width:150px;background:#151b2c;color:#aab4c8;padding:10px 8px}
+  .b .logo{color:#fff;font-weight:700;margin-bottom:10px}
+  .b .side div{padding:4px 6px;border-radius:4px}
+  .b .side .on{background:#2a3350;color:#fff}
+  .b .side .grp{margin-top:10px;font-size:10px;letter-spacing:.08em;color:#6b7690}
+  .b .main{flex:1;display:flex;flex-direction:column}
+  .b .bar{height:34px;border-bottom:1px solid #e3e7ee;display:flex;align-items:center;gap:10px;padding:0 12px;color:#5b667a}
+  .b .bar b{color:#1c2433}
+  .b .mono{font-family:Consolas,"Cascadia Mono",monospace}
+  .b .body{display:grid;grid-template-columns:1fr 210px;flex:1;min-height:0}
+  .b table{width:100%;border-collapse:collapse}
+  .b th{text-align:left;font-weight:600;color:#5b667a;padding:5px 10px;border-bottom:1px solid #e3e7ee;background:#f7f8fb}
+  .b td{padding:5px 10px;border-bottom:1px solid #eef1f5;white-space:nowrap}
+  .b .s{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+  .b .r{background:#d9472b}.b .g{background:#1a8f6a}.b .o{background:#f68037}.b .p{background:#7959e8}
+  .b .insp{border-left:1px solid #e3e7ee;padding:10px;background:#fafbfd}
+  .b .insp h5{margin:0 0 6px;font-size:12px}
+  .b .kv{display:grid;grid-template-columns:62px 1fr;gap:3px 6px;color:#5b667a}
+  .b .kv span:nth-child(even){color:#1c2433}
+  .b .btn{margin-top:10px;background:#3155d8;color:#fff;border-radius:4px;padding:5px 10px;display:inline-block;font-weight:600}
+
+  /* C 档案书卷 */
+  .c{background:#f7f3ec;color:#2b2722;font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+  .c .side{width:160px;padding:18px 14px;border-right:1px solid #e4dccd}
+  .c .logo{font-family:Georgia,"Songti SC","SimSun",serif;font-size:17px;font-weight:700;color:#28348a;margin-bottom:16px}
+  .c .side div{padding:5px 0;color:#6f665a}
+  .c .side .on{color:#28348a;font-weight:600;border-left:2px solid #f68037;padding-left:8px;margin-left:-10px}
+  .c .main{flex:1;padding:20px 28px;overflow:hidden}
+  .c .eyebrow{font-size:11px;letter-spacing:.1em;color:#8a7f6f}
+  .c h4{font-family:Georgia,"Songti SC","SimSun",serif;font-size:20px;font-weight:700;margin:4px 0 14px}
+  .c .cols{display:grid;grid-template-columns:1.4fr 1fr;gap:20px}
+  .c .tl{border-left:1px solid #d9cfbd;margin-left:6px;padding-left:16px}
+  .c .ev{position:relative;padding-bottom:11px}
+  .c .ev:before{content:"";position:absolute;left:-21px;top:5px;width:9px;height:9px;border-radius:50%;background:#f7f3ec;border:2px solid #7959e8}
+  .c .ev.h:before{border-color:#c46a2f}.c .ev.x:before{background:#b8442a;border-color:#b8442a}.c .ev.v:before{background:#2f7d5b;border-color:#2f7d5b}
+  .c .ev small{color:#8a7f6f;display:block}
+  .c .paper{background:#fffdf8;border:1px solid #e4dccd;border-radius:4px;padding:14px;box-shadow:0 1px 0 #e4dccd,0 3px 0 -1px #fffdf8,0 4px 0 -1px #e4dccd}
+  .c .paper h6{margin:0 0 6px;font-size:13px;font-family:Georgia,"Songti SC",serif}
+  .c .btn{display:inline-block;margin-top:10px;background:#28348a;color:#fff;border-radius:4px;padding:6px 12px}
+  .c .lore{margin-top:12px;font-size:11px;color:#6f665a;border-top:1px dashed #d9cfbd;padding-top:8px}
+</style>
+
+<h2>Worklore 长期视觉方向：哪一种最像它？</h2>
+<p class="subtitle">三张都是同一个页面：WL-128 的项目视图，R1 失败 3/4、R2 复验 4/4、等待林悦审批。三种都保留现有的蓝、紫、橙品牌色，差别在气质、信息密度和对“记录”的表达。点选一张，或在终端说说哪里喜欢、哪里不喜欢。</p>
+
+<div class="vs-wrap">
+
+<div class="vs-opt option" data-choice="a" onclick="toggleSelect(this)">
+  <div class="vs-head"><b>A　沉静工作台</b><span>现有风格的演进：留白充足、圆角卡片、柔和底色</span></div>
+  <div class="shot a">
+    <div class="side">
+      <div class="logo"><i></i>Worklore</div>
+      <div class="nav">
+        <div>收件箱 <span class="badge">2</span></div>
+        <div>私人空间</div>
+        <div style="margin-top:10px;font-size:10px;color:#8c99b0">项目</div>
+        <div class="on">任务看板试点</div>
+        <div>· 需求与基线</div>
+        <div>· 经验清单</div>
+      </div>
+    </div>
+    <div class="main">
+      <div class="crumb">任务看板试点 / 需求</div>
+      <h4>WL-128　任务列表支持按负责人筛选</h4>
+      <div class="grid">
+        <div class="card">
+          <b>交接进展</b>
+          <div class="step"><span class="dot ag">研</span>研发智能体提交 R1<span class="pill bad">3/4 未通过</span></div>
+          <div class="step"><span class="dot ag">测</span>测试退回：清除负责人时丢失状态条件</div>
+          <div class="step"><span class="dot ag">研</span>研发智能体提交 R2<span class="pill ok">4/4 通过</span></div>
+          <div class="step"><span class="dot hu">林</span>等待林悦审批创建 PR<span class="pill wait">待你决定</span></div>
+        </div>
+        <div class="card">
+          <b>需要你决定</b>
+          <p style="color:#53647f;margin:6px 0 0">推送 wl-128 分支并创建一条待评审 PR。报告绑定 R2 · 基线 V1。</p>
+          <span class="btn">审阅并批准</span><span class="btn2">要求补充</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="vs-notes">
+    <div><strong>适合：</strong>非研发团队也会用（文档、会议、周报），新成员上手友好，和现有页面衔接成本最低。</div>
+    <div><strong>代价：</strong>一屏信息量偏少，项目多、任务多以后需要额外的列表视图；辨识度一般。</div>
+  </div>
+</div>
+
+<div class="vs-opt option" data-choice="b" onclick="toggleSelect(this)">
+  <div class="vs-head"><b>B　高密度控制台</b><span>深色侧栏、表格优先、等宽编号、右侧检查面板</span></div>
+  <div class="shot b">
+    <div class="side">
+      <div class="logo">Worklore</div>
+      <div>收件箱　2</div>
+      <div>私人空间</div>
+      <div class="grp">任务看板试点</div>
+      <div class="on">需求</div>
+      <div>任务</div>
+      <div>审批</div>
+      <div>交付</div>
+      <div>经验</div>
+    </div>
+    <div class="main">
+      <div class="bar"><b class="mono">WL-128</b>任务列表支持按负责人筛选<span style="margin-left:auto">基线 V1 · 4 项检查</span></div>
+      <div class="body">
+        <table>
+          <tr><th>编号</th><th>任务</th><th>执行者</th><th>状态</th><th>证据</th></tr>
+          <tr><td class="mono">T-1</td><td>实现筛选</td><td><span class="s p"></span>研发</td><td><span class="s g"></span>R2 已交</td><td class="mono">diff#a41c</td></tr>
+          <tr><td class="mono">T-2</td><td>编写用例</td><td><span class="s p"></span>测试</td><td><span class="s g"></span>完成</td><td class="mono">cases v2</td></tr>
+          <tr><td class="mono">T-3</td><td>验证 R1</td><td><span class="s p"></span>测试</td><td><span class="s r"></span>3/4 退回</td><td class="mono">rpt#0912</td></tr>
+          <tr><td class="mono">T-4</td><td>验证 R2</td><td><span class="s p"></span>测试</td><td><span class="s g"></span>4/4 通过</td><td class="mono">rpt#0917</td></tr>
+          <tr><td class="mono">T-5</td><td>交付 PR</td><td><span class="s o"></span>林悦</td><td><span class="s o"></span>待审批</td><td class="mono">—</td></tr>
+        </table>
+        <div class="insp">
+          <h5>审批 · T-5</h5>
+          <div class="kv"><span>仓库</span><span class="mono">task-board</span><span>分支</span><span class="mono">wl-128→main</span><span>提交</span><span class="mono">a41c9e2</span><span>报告</span><span class="mono">rpt#0917</span><span>申请人</span><span>协调智能体</span></div>
+          <span class="btn">批准推送与 PR</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="vs-notes">
+    <div><strong>适合：</strong>研发型团队、任务和证据很多时一眼看全；可追溯性（提交、报告编号）最直观。</div>
+    <div><strong>代价：</strong>对非技术成员偏冷、偏硬；推广到文档和会议场景时需要另一套“轻”样式。</div>
+  </div>
+</div>
+
+<div class="vs-opt option" data-choice="c" onclick="toggleSelect(this)">
+  <div class="vs-head"><b>C　档案书卷</b><span>暖纸色、衬线标题、以时间线为主体，呼应名字里的 “lore”</span></div>
+  <div class="shot c">
+    <div class="side">
+      <div class="logo">Worklore</div>
+      <div>收件箱 · 2</div>
+      <div>私人空间</div>
+      <div style="margin-top:12px;font-size:10px;letter-spacing:.1em;color:#a39784">任务看板试点</div>
+      <div class="on">需求档案</div>
+      <div>经验集</div>
+    </div>
+    <div class="main">
+      <div class="eyebrow">需求 · WL-128 · 基线 V1</div>
+      <h4>任务列表支持按负责人筛选</h4>
+      <div class="cols">
+        <div class="tl">
+          <div class="ev h">林悦确认基线 V1，固定四项检查<small>12-12 09:40</small></div>
+          <div class="ev">研发智能体提交 R1<small>10:12</small></div>
+          <div class="ev x">测试退回：清除负责人时丢失状态条件 · 3/4<small>10:20 · 附复现步骤</small></div>
+          <div class="ev v">R2 复验通过 · 4/4<small>10:41</small></div>
+          <div class="ev h">等待林悦审批<small>现在</small></div>
+        </div>
+        <div>
+          <div class="paper">
+            <h6>交付申请</h6>
+            推送 wl-128 并创建待评审 PR。<br>报告只对 R2 有效。
+            <br><span class="btn">审阅并批准</span>
+          </div>
+          <div class="lore">建议沉淀经验：“清除单项筛选时，检查其他条件是否保留”</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="vs-notes">
+    <div><strong>适合：</strong>强调“每一步都有记录、经验能积累”，品牌辨识度最高，读起来像一份可追溯的档案。</div>
+    <div><strong>代价：</strong>衬线中文在 Windows 上渲染效果不稳定；高密度列表、表格场景要额外设计；需要重做现有登录和首页的色调。</div>
+  </div>
+</div>
+
+</div>

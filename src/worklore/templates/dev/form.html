@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import banner %}
+
+{% block title %}防重复提交样板 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<a href="/dev/ui">界面样板</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">防重复提交演示</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-gallery">
+  {{ banner("warn", "组件样板 · 虚构数据") }}
+  <section class="wl-panel">
+    <h1>防重复提交计数</h1>
+    <p class="wl-muted">当前令牌已提交次数：<strong data-submit-count>{{ count }}</strong></p>
+    <form method="post" action="/dev/ui/form" data-guard>
+      <input type="hidden" name="token" value="{{ token }}">
+      <button type="submit" class="wl-btn wl-btn--primary" data-write>提交一次</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

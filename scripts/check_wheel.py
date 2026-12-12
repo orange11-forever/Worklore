@@ -1,0 +1,45 @@
+"""Smoke test for the installed wheel, run with python -I outside the source tree."""
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from worklore.db import PACKAGE
+from worklore.ui.dev import build_dev_app
+
+
+def main() -> None:
+    if PACKAGE.is_relative_to(Path(__file__).resolve().parents[1] / "src"):
+        raise RuntimeError("Install the built wheel instead of using an editable checkout")
+
+    required = (
+        "migrations/001_identity.sql",
+        "migrations/001_z_admin_scope.sql",
+        "migrations/002_sharing.sql",
+        "migrations/002_z_membership_identity.sql",
+        "templates/private.html",
+        "templates/inbox.html",
+        "templates/login.html",
+    )
+    for relative in required:
+        if not (PACKAGE / relative).is_file():
+            raise FileNotFoundError(relative)
+
+    with TestClient(build_dev_app()) as client:
+        for url in (
+            "/dev/ui",
+            "/static/ui/worklore.css",
+            "/static/ui/worklore.js",
+            "/static/ui/icons.svg",
+            "/brand/worklore-logo.svg",
+            "/brand/worklore-mark.svg",
+        ):
+            response = client.get(url)
+            response.raise_for_status()
+            if not response.content:
+                raise RuntimeError(f"Empty resource: {url}")
+    print("Wheel smoke test passed")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,38 +2,47 @@ import os
 from functools import partial
 from secrets import token_urlsafe
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Form, Header, HTTPException, Request
+from fastapi import FastAPI, Form, Header, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from worklore.db import PACKAGE, ROOT, Tx, database_url, transaction
+from worklore.briefs.sharing import register_sharing
+from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.identity.admin import apply_admin_command
 from worklore.identity.session import (
     LOGIN_AGE,
     LOGIN_COOKIE,
     SESSION_AGE,
     SESSION_COOKIE,
-    Session,
     close_session,
     find_session,
     matches_csrf,
     open_session,
 )
-
+from worklore.identity.session import check_write as _check_write
+from worklore.ui.context import build_shell
+from worklore.ui.dev import register_dev_ui
+from worklore.ui.render import render
+from worklore.ui.security import security_headers
+from worklore.ui.shell import THEME_COOKIE, theme_preference
 
 ROLE_LABELS = {"owner": "项目负责人", "technical": "技术决策与验收"}
+_VALID_THEMES = {"light", "dark", "system"}
 
 
-def _check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool = False) -> Session:
-    session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=lock)
-    if session is None:
-        raise HTTPException(401, "请先登录")
-    if not matches_csrf(session.csrf_token, csrf_token):
-        raise HTTPException(403, "页面会话已失效，请刷新后重试")
-    return session
+def _safe_next(path: str | None) -> str:
+    if not path or not path.startswith("/") or path.startswith("//"):
+        return "/inbox"
+    if "\\" in path or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return "/inbox"
+    parsed = urlsplit(path)
+    if parsed.scheme or parsed.netloc:
+        return "/inbox"
+    return path
 
 
 def create_app(*, dsn: str | None = None) -> FastAPI:
@@ -45,24 +54,15 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=PACKAGE / "static"), name="static")
     brand = PACKAGE / "static" / "brand"
     app.mount("/brand", StaticFiles(directory=brand if brand.is_dir() else ROOT / "docs" / "brand"))
-
-    @app.middleware("http")
-    async def response_headers(request: Request, call_next):
-        response = await call_next(request)
-        if not request.url.path.startswith(("/brand/", "/static/")):
-            response.headers["Cache-Control"] = "no-store"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; "
-            "base-uri 'none'; form-action 'self'"
-        )
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
-        return response
+    app.middleware("http")(security_headers)
 
     def login_page(request: Request, error: str = "", status: int = 401):
         token = token_urlsafe(32)
         response = templates.TemplateResponse(
-            request, "login.html", {"csrf_token": token, "error": error}, status_code=status
+            request,
+            "login.html",
+            {"csrf_token": token, "error": error, "theme": theme_preference(request)},
+            status_code=status,
         )
         response.set_cookie(LOGIN_COOKIE, token, max_age=LOGIN_AGE, **cookie_options)
         return response
@@ -71,29 +71,87 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     def home(request: Request):
         with app.state.transaction() as tx:
             session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+        if session is None:
+            return login_page(request)
+        return RedirectResponse("/inbox", 303)
+
+    @app.get("/inbox")
+    def inbox_page(request: Request):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
             if session is None:
-                return login_page(request)
+                return RedirectResponse("/", 303)
+            shell = build_shell(tx, request, session, current="inbox")
+        return render(request, templates, "inbox.html", {"shell": shell})
+
+    @app.get("/projects/{project_id}")
+    def project_page(request: Request, project_id: UUID):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            if session is None:
+                return RedirectResponse("/", 303)
             actor = session.actor
-            projects = tx.execute(
+            project = tx.execute(
                 """
                 SELECT p.id, p.slug, p.name, p.tool_call_limit, p.version, m.role
-                FROM project_members AS m JOIN projects AS p ON p.id = m.project_id
-                WHERE m.actor_id = %s AND m.org_id = %s ORDER BY p.name, p.id
+                FROM project_members AS m
+                JOIN projects AS p ON p.id = m.project_id
+                WHERE p.id = %s AND m.actor_id = %s AND m.org_id = %s
                 """,
-                (actor.id, actor.org_id),
-            ).fetchall()
+                (project_id, actor.id, actor.org_id),
+            ).fetchone()
+            if project is None:
+                shell = build_shell(tx, request, session, current="inbox")
+                return render(request, templates, "unavailable.html", {"shell": shell}, status_code=404)
+            shell = build_shell(tx, request, session, current=f"project:{project_id}:overview", project_id=project_id)
+        return render(
+            request,
+            templates,
+            "project.html",
+            {
+                "shell": shell,
+                "project": project,
+                "role_label": ROLE_LABELS.get(project["role"], project["role"]),
+                "can_manage": session.is_admin,
+                "uuid4": uuid4,
+            },
+        )
+
+    @app.get("/org/agents")
+    def org_agents_page(request: Request):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            if session is None:
+                return RedirectResponse("/", 303)
+            if not session.is_admin:
+                shell = build_shell(tx, request, session, current="inbox")
+                return render(request, templates, "unavailable.html", {"shell": shell}, status_code=404)
             agents = tx.execute(
                 """
-                SELECT id, display_name, enabled, version FROM actors
-                WHERE org_id = %s AND kind = 'org_agent' ORDER BY slug
+                SELECT id, slug, display_name, enabled, version
+                FROM actors
+                WHERE org_id = %s AND kind = 'org_agent'
+                ORDER BY slug
                 """,
-                (actor.org_id,),
-            ).fetchall() if session.is_admin else []
-        return templates.TemplateResponse(
-            request,
-            "home.html",
-            {"session": session, "projects": projects, "agents": agents, "roles": ROLE_LABELS, "uuid4": uuid4},
+                (session.actor.org_id,),
+            ).fetchall()
+            shell = build_shell(tx, request, session, current="org.agents")
+        return render(request, templates, "org_agents.html", {"shell": shell, "agents": agents, "uuid4": uuid4})
+
+    @app.get("/preferences/theme")
+    def theme_fallback(theme: str = "system", next: str | None = None):
+        chosen = theme if theme in _VALID_THEMES else "system"
+        response = RedirectResponse(_safe_next(next), 303)
+        response.set_cookie(
+            THEME_COOKIE,
+            chosen,
+            max_age=31536000,
+            httponly=False,
+            secure=secure_cookies,
+            samesite="lax",
+            path="/",
         )
+        return response
 
     @app.post("/session")
     def login(
@@ -137,7 +195,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
                 tx, session, target_id=project_id, command_id=command_id,
                 expected_version=expected_version, tool_call_limit=tool_call_limit,
             )
-        return RedirectResponse("/", 303)
+        return RedirectResponse(f"/projects/{project_id}", 303)
 
     @app.post("/agents/{agent_id}/disable")
     def disable_agent(
@@ -153,6 +211,9 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
                 tx, session, target_id=agent_id, command_id=command_id,
                 expected_version=expected_version,
             )
-        return RedirectResponse("/", 303)
+        return RedirectResponse("/org/agents", 303)
 
+    register_sharing(app, templates)
+    if os.getenv("WORKLORE_DEV_UI", "false").lower() == "true":
+        register_dev_ui(app, templates)
     return app

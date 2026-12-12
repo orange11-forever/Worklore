@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import banner, empty_state %}
+
+{% block title %}框架样板（{{ variant }}） · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<a href="/dev/ui">界面样板</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">框架：{{ variant }}</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-gallery">
+  {% if variant == "zero" %}
+  <section class="wl-onboarding">
+    <h1>欢迎，{{ shell.display_name }}</h1>
+    <p class="wl-muted">你还没有加入任何组织。</p>
+    <div class="wl-gallery__grid">
+      <div class="wl-panel">
+        <h2>创建组织</h2>
+        <p class="wl-muted">你将成为首位所有者，后续可以邀请同事并分配角色。</p>
+        <a class="wl-btn wl-btn--primary" href="/organizations/new">创建组织</a>
+      </div>
+      <div class="wl-panel">
+        <h2>输入邀请码</h2>
+        <p class="wl-muted">使用同事签发的一次性邀请码加入已有组织。</p>
+        <a class="wl-btn wl-btn--secondary" href="/join">输入邀请码</a>
+      </div>
+    </div>
+  </section>
+  {% else %}
+  {{ banner("warn", "组件样板 · 虚构数据") }}
+  <header class="wl-gallery__intro">
+    <h1>框架变体：{{ variant }}</h1>
+    <div class="wl-gallery__links">
+      {% for v in variants %}
+      <a class="wl-btn wl-btn--secondary" href="/dev/ui/shell/{{ v }}">{{ v }}</a>
+      {% endfor %}
+    </div>
+  </header>
+  <section class="wl-panel">
+    <h2>写操作示例</h2>
+    <p class="wl-muted">当其他标签页切换组织后，以下写操作按钮会被立即禁用。</p>
+    <div class="wl-gallery__row">
+      <button type="button" class="wl-btn wl-btn--primary" data-write>确认基线</button>
+      <button type="button" class="wl-btn wl-btn--secondary" data-write>退回说明</button>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import empty_state %}
+
+{% block title %}内容不可用 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<span class="wl-breadcrumbs__cur">内容不可用</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  {{ empty_state("你访问的内容不存在，或当前无权查看。", action={"label": "返回收件箱", "href": "/inbox"}) }}
+</div>
+{% endblock %}

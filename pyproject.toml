@@ -26,6 +26,7 @@ dev = [
     "httpx2",
     "playwright>=1.52",
     "pytest>=8.4",
+    "ruff>=0.12",
 ]
 
 [tool.hatch.build.targets.wheel]

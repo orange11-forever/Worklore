@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ['**']
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worklore-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # Required check on main. Keep this name stable and run it on every PR.
+    name: Worklore CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: worklore_test
+          POSTGRES_PASSWORD: worklore_test
+          POSTGRES_DB: worklore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U worklore_test -d worklore_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      WORKLORE_TEST_DATABASE_URL: postgresql://worklore_test:worklore_test@127.0.0.1:5432/worklore_test
+      WORKLORE_DEV_UI: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Install locked dependencies
+        run: |
+          uv python install 3.12
+          uv sync --locked --managed-python
+      - name: Check Compose, Python and JavaScript
+        run: |
+          docker compose config --quiet
+          uv run --locked ruff check src tests scripts
+          node --check src/worklore/static/ui/worklore.js
+      - name: Install headless Chromium
+        run: uv run --locked playwright install --with-deps --only-shell chromium
+      - name: Run the full suite against PostgreSQL
+        run: uv run --locked pytest -q -ra --strict-markers
+      - name: Verify installed wheel and packaged resources
+        run: |
+          uv build --wheel
+          uv pip install --no-deps --reinstall dist/*.whl
+          .venv/bin/worklore --help
+          .venv/bin/python -I scripts/check_wheel.py

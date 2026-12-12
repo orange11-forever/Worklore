@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import command_fields %}
+{% from "components/feedback.html" import banner, empty_state %}
+{% from "components/status.html" import status_chip %}
+{% from "components/evidence.html" import field_preview %}
+
+{% macro project_choice(id) %}
+<div class="wl-field">
+  <label for="{{ id }}">接收项目</label>
+  <select id="{{ id }}" class="wl-input" name="project_id" required>
+    <option value="">选择项目</option>
+    {% for project in projects %}<option value="{{ project.id }}">{{ project.name }} · @{{ project.slug }}</option>{% endfor %}
+  </select>
+</div>
+{% endmacro %}
+
+{% macro field_choice(legend) %}
+<fieldset class="wl-fieldset">
+  <legend>{{ legend }}</legend>
+  <div class="wl-fieldset__checks">
+    {% for key, label in labels.items() %}
+    <label class="wl-check-item"><input type="checkbox" name="fields" value="{{ key }}"> <span>{{ label }}</span></label>
+    {% endfor %}
+  </div>
+</fieldset>
+{% endmacro %}
+
+{% macro displayed_fields(values) %}
+<dl class="wl-kv">
+  {% for key, label in labels.items() %}
+  {% if key in values %}
+  <div class="wl-kv__row">
+    <dt class="wl-kv__key">{{ label }}</dt>
+    <dd class="wl-kv__val wl-prewrap">{{ values[key] or '（空）' }}</dd>
+  </div>
+  {% endif %}
+  {% endfor %}
+</dl>
+{% endmacro %}
+
+{% block title %}私人空间 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<span class="wl-breadcrumbs__cur">私人空间</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  {{ banner("neutral", "这里的内容只有你能看到。分享会生成一份项目副本。") }}
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+
+  {% if preview %}
+  {% set preview_items = [] %}
+  {% for key, label in labels.items() %}
+    {% if key in preview['values'] %}
+      {% set _ = preview_items.append({'label': label, 'value': preview['values'][key], 'shared': true}) %}
+    {% else %}
+      {% set _ = preview_items.append({'label': label, 'shared': false}) %}
+    {% endif %}
+  {% endfor %}
+  {% set _ = preview_items.append({'label': '私人备注', 'shared': false}) %}
+  <section class="wl-panel" id="share-preview" aria-labelledby="preview-title">
+    <h2 id="preview-title">分享预览</h2>
+    <p class="wl-muted">接收项目 <strong>{{ preview.project_name }} · @{{ preview.project_slug }}</strong></p>
+    {{ field_preview(preview_items) }}
+    <form class="wl-actions" action="/shares" method="post">
+      {{ command_fields(session.csrf_token, draft.version, preview.command_id) }}
+      <input type="hidden" name="draft_id" value="{{ draft.id }}">
+      <input type="hidden" name="project_id" value="{{ preview.project_id }}">
+      <input type="hidden" name="preview_token" value="{{ preview.token }}">
+      {% for field in preview['values'] %}<input type="hidden" name="fields" value="{{ field }}">{% endfor %}
+      <button class="wl-btn wl-btn--primary" type="submit" data-write>确认发布</button>
+      <a class="wl-btn wl-btn--secondary" href="/private?draft_id={{ draft.id }}">返回草稿</a>
+    </form>
+  </section>
+  {% endif %}
+
+  <div class="wl-private-layout">
+    <aside class="wl-panel wl-private-list" aria-labelledby="drafts-title">
+      <div class="wl-panel__head">
+        <h2 id="drafts-title">我的草稿</h2>
+        <a class="wl-btn wl-btn--secondary" href="/private#create-draft">新建草稿</a>
+      </div>
+      {% if drafts %}
+      <ul class="wl-draft-list">
+        {% for item in drafts %}
+        <li>
+          <a class="wl-draft-list__item{% if draft and item.id == draft.id %} is-active{% endif %}"
+             href="/private?draft_id={{ item.id }}"{% if draft and item.id == draft.id %} aria-current="page"{% endif %}>
+            {{ item.goal | truncate(64) }}
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="wl-muted">暂无私人草稿</p>
+      {% endif %}
+    </aside>
+
+    <div class="wl-private-detail">
+      {% if draft %}
+      <section class="wl-panel" aria-labelledby="draft-title">
+        <h2 id="draft-title">草稿内容（只读）</h2>
+        {{ displayed_fields(draft) }}
+        <dl class="wl-kv">
+          <div class="wl-kv__row">
+            <dt class="wl-kv__key">私人备注</dt>
+            <dd class="wl-kv__val wl-prewrap">{{ draft.private_note or '（空）' }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {% if projects %}
+      <section class="wl-panel" aria-labelledby="share-title">
+        <h2 id="share-title">分享给项目</h2>
+        <form class="wl-form" action="/private#share-preview" method="get">
+          <input type="hidden" name="draft_id" value="{{ draft.id }}">
+          {{ project_choice('share-project') }}
+          {{ field_choice('发布到项目的字段') }}
+          <button class="wl-btn wl-btn--secondary" type="submit">预览分享</button>
+        </form>
+      </section>
+
+      <section class="wl-panel" aria-labelledby="grant-title">
+        <h2 id="grant-title">委托个人助理</h2>
+        {% if assistants %}
+        <form class="wl-form" action="/grants" method="post">
+          {{ command_fields(session.csrf_token, draft.version, uuid4()) }}
+          <input type="hidden" name="draft_id" value="{{ draft.id }}">
+          <p class="wl-muted">允许规则只开放所选字段。拒绝规则阻止助理在该项目中读取整份草稿。项目分享需本人另行确认。</p>
+          <div class="wl-field">
+            <label for="assistant-id">接收委托的助理</label>
+            <select id="assistant-id" class="wl-input" name="assistant_id" required>
+              {% for assistant in assistants %}<option value="{{ assistant.id }}">{{ assistant.display_name }} · @{{ assistant.slug }}</option>{% endfor %}
+            </select>
+          </div>
+          {{ project_choice('grant-project') }}
+          {{ field_choice('委托范围') }}
+          <div class="wl-field">
+            <label for="grant-decision">读取规则</label>
+            <select id="grant-decision" class="wl-input" name="decision">
+              <option value="allow">允许读取所选字段</option>
+              <option value="deny">拒绝读取此草稿</option>
+            </select>
+          </div>
+          <div class="wl-form__row">
+            <div class="wl-field">
+              <label for="grant-minutes">有效时长（分钟）</label>
+              <input id="grant-minutes" class="wl-input wl-input--narrow" name="minutes" type="number" min="1" max="1440" value="30" required>
+            </div>
+            <div class="wl-field">
+              <label for="grant-limit">最多调用次数</label>
+              <input id="grant-limit" class="wl-input wl-input--narrow" name="call_limit" type="number" min="1" max="20" value="1" required>
+            </div>
+          </div>
+          <button class="wl-btn wl-btn--secondary" type="submit" data-write>保存委托</button>
+        </form>
+        {% else %}
+        <p class="wl-muted">助理待配置：当前组织还没有可用的个人助理。</p>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      {% if grants %}
+      <section class="wl-panel" aria-labelledby="history-title">
+        <h2 id="history-title">委托记录</h2>
+        <div class="wl-stack">
+          {% for grant in grants %}
+          <article class="wl-grant-row">
+            <div class="wl-grant-row__head">
+              <h3>{{ grant.display_name }} @{{ grant.assistant_slug }} · {{ grant.project_name }} @{{ grant.project_slug }}</h3>
+              {% if grant.revoked_at %}
+              {{ status_chip('neutral', '已撤销') }}
+              {% elif grant.expired %}
+              {{ status_chip('neutral', '已到期') }}
+              {% elif grant.decision == 'deny' %}
+              {{ status_chip('bad', '拒绝整份草稿') }}
+              {% elif grant.blocked_reason %}
+              {{ status_chip('warn', grant.blocked_reason) }}
+              {% else %}
+              {{ status_chip('ok', '有效') }}
+              {% endif %}
+            </div>
+            <p class="wl-muted">
+              {% if grant.decision == 'allow' %}
+              允许读取 {% for field in grant.fields %}{{ labels[field] }}{% if not loop.last %}、{% endif %}{% endfor %}
+              · 已用 {{ grant.used_calls }}/{{ grant.call_limit }} 次 ·
+              {% else %}
+              拒绝范围覆盖整份草稿 ·
+              {% endif %}
+              {{ grant.expires_at.strftime('%Y-%m-%d %H:%M UTC') }} 到期
+            </p>
+            {% if not grant.revoked_at and not grant.expired %}
+            <form class="wl-actions" action="/grants/{{ grant.id }}/revoke" method="post">
+              {{ command_fields(session.csrf_token, grant.version, uuid4()) }}
+              {% if grant.decision == 'deny' %}
+              <button class="wl-btn wl-btn--secondary" type="submit" data-write>解除拒绝</button>
+              <span class="wl-muted">解除或到期后，仍有效的允许规则可能恢复。若要持续阻止读取，请先撤销允许规则。</span>
+              {% else %}
+              <button class="wl-btn wl-btn--secondary" type="submit" data-write>撤销委托</button>
+              <span class="wl-muted">撤销后停止新的读取，已发布的项目副本按项目保留规则处理。</span>
+              {% endif %}
+            </form>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      {% else %}
+      <section class="wl-panel" id="create-draft" aria-labelledby="create-title">
+        <h2 id="create-title">新建草稿</h2>
+        <form class="wl-form" action="/drafts" method="post">
+          {{ command_fields(session.csrf_token, 1, uuid4()) }}
+          {% for key, label in labels.items() %}
+          <div class="wl-field">
+            <label for="draft-{{ key }}">{{ label }}</label>
+            <textarea id="draft-{{ key }}" class="wl-input wl-textarea" name="{{ key }}" rows="3" maxlength="4000"{% if key == 'goal' %} required{% endif %}></textarea>
+          </div>
+          {% endfor %}
+          <div class="wl-field">
+            <label for="draft-note">私人备注（仅本人可见）</label>
+            <textarea id="draft-note" class="wl-input wl-textarea" name="private_note" rows="3" maxlength="4000"></textarea>
+          </div>
+          <button class="wl-btn wl-btn--primary" type="submit" data-write>保存草稿</button>
+        </form>
+      </section>
+      {% endif %}
+
+      <section class="wl-panel" aria-labelledby="shares-title">
+        <h2 id="shares-title">项目分享</h2>
+        {% if shares %}
+        <div class="wl-stack">
+          {% for share in shares %}
+          <article class="wl-grant-row">
+            <div class="wl-grant-row__head">
+              <h3>{{ share.name }} · @{{ share.project_slug }}</h3>
+              <span class="wl-muted">{{ share.display_name or '原作者' }} · {{ share.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+            </div>
+            {{ displayed_fields(share.fields) }}
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        {{ empty_state("暂无项目分享") }}
+        {% endif %}
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}

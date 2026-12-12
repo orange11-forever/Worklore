@@ -1,0 +1,109 @@
+<style>
+  .dw{display:grid;gap:24px}
+  .do{border:2px solid transparent;border-radius:14px;padding:14px;cursor:pointer;background:var(--bg-secondary)}
+  .do.selected{border-color:#4353ff}
+  .dh{display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap}.dh b{font-size:18px}.dh span{color:var(--text-secondary);font-size:14px}
+  .dn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;font-size:13px;color:var(--text-secondary)}.dn strong{color:var(--text-primary)}
+  .f{display:flex;height:340px;border-radius:10px;overflow:hidden;background:#fff;color:#18181b;font:11.5px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;box-shadow:0 1px 3px #0002}
+  .f .sd{width:120px;background:#fafafa;border-right:1px solid #ececef;padding:10px 8px;color:#52525b}
+  .f .it{padding:3px 6px;border-radius:6px;display:flex}.f .on{background:#fff;color:#18181b;font-weight:600;box-shadow:0 0 0 1px #ececef}
+  .f .c{margin-left:auto;background:#f26b1d;color:#fff;border-radius:8px;padding:0 5px;font-size:10px}
+  .f .g{margin:9px 6px 2px;font-size:10px;color:#a1a1aa}
+  .f .col{border-right:1px solid #ececef;display:flex;flex-direction:column;min-width:0}
+  .f .hd{height:36px;border-bottom:1px solid #ececef;display:flex;align-items:center;padding:0 12px;gap:8px;color:#71717a;flex-shrink:0}
+  .f .hd b{color:#18181b}
+  .f .li{padding:7px 12px;border-bottom:1px solid #f1f1f3}
+  .f .li.sel{background:#f5f6ff;box-shadow:inset 2px 0 #4353ff}
+  .f .li small{display:block;color:#71717a}
+  .f .m{font-family:"Cascadia Mono",Consolas,monospace;font-size:10.5px}
+  .f .chip{font-size:10px;padding:0 6px;border-radius:999px;background:#fff4ec;color:#f26b1d;margin-left:6px}
+  .f .chip.k{background:#f0fdf4;color:#15803d}.f .chip.r{background:#fef2f2;color:#dc2626}
+  .f .pad{padding:10px 12px}
+  .f .kv{display:grid;grid-template-columns:56px 1fr;gap:3px 6px;color:#71717a}.f .kv span:nth-child(even){color:#18181b}
+  .f .btn{background:#4353ff;color:#fff;border-radius:6px;padding:5px 10px;text-align:center;font-weight:600;display:block;margin-top:8px}
+  .f .btn.dis{background:#c7cbff}
+  .f .btn2{border:1px solid #ececef;border-radius:6px;padding:4px 10px;text-align:center;display:block;margin-top:6px}
+  .f .ck{display:flex;gap:6px;padding:3px 0}.f .ck i{width:11px;height:11px;border:1px solid #c4c4cc;border-radius:3px;margin-top:2px;flex-shrink:0}
+  .f .ck i.y{background:#4353ff;border-color:#4353ff}
+  .f .diff{background:#fafafa;border:1px solid #ececef;border-radius:6px;padding:6px 8px;font-family:"Cascadia Mono",Consolas,monospace;font-size:10px;line-height:1.6}
+  .f .add{color:#15803d}.f .del{color:#dc2626}
+  .f .kbd{border:1px solid #ececef;border-radius:4px;padding:0 4px;font-size:9.5px;color:#a1a1aa;margin-left:auto}
+</style>
+
+<h2>真人怎么做决定？</h2>
+<p class="subtitle">Worklore 里人主要做三件事：确认（基线、分享）、裁决（技术例外、退回原因）和批准（会产生外部副作用）。区别在于：决定是在原页面的右侧面板里做，还是进入专门的页面做。</p>
+
+<div class="dw">
+
+<div class="do option" data-choice="d1" onclick="toggleSelect(this)">
+  <div class="dh"><b>D1　都在右侧检查面板里做</b><span>列表保持不动，点选一行后在右侧面板里看摘要、直接决定</span></div>
+  <div class="f">
+    <div class="sd"><div class="it">收件箱<span class="c">2</span></div><div class="it">我的工作</div><div class="g">任务看板试点</div><div class="it on">需求</div><div class="it">任务</div></div>
+    <div class="col" style="flex:1">
+      <div class="hd"><b>需求</b></div>
+      <div class="li"><span class="m">WL-131</span> 按标签筛选<span class="chip k">执行中</span></div>
+      <div class="li sel"><span class="m">WL-128</span> 按负责人筛选<span class="chip">待审批</span></div>
+      <div class="li"><span class="m">WL-120</span> 批量归档<span class="chip k">已交付</span></div>
+    </div>
+    <div class="col" style="width:230px;border:0;background:#fafafa">
+      <div class="hd"><b>审批 · 推送并创建 PR</b></div>
+      <div class="pad">
+        <div class="kv"><span>分支</span><span class="m">wl-128→main</span><span>提交</span><span class="m">a41c9e2</span><span>报告</span><span class="m">rpt 0917 · 4/4</span><span>改动</span><span>3 个文件 +48 −6</span></div>
+        <span class="btn">批准</span><span class="btn2">要求补充</span>
+      </div>
+    </div>
+  </div>
+  <div class="dn"><div><strong>好处：</strong>最快，不离开上下文，适合一天要处理很多次决定。</div>
+  <div><strong>代价：</strong>面板只有 230px 宽，看不全代码差异和完整的审批范围。设计文档要求“批准前展示完整范围”，这一点很难做到。</div></div>
+</div>
+
+<div class="do option" data-choice="d2" onclick="toggleSelect(this)">
+  <div class="dh"><b>D2　都进专门的审阅页面</b><span>每个决定一个全屏页面：左边看证据，右边固定决策栏，逐项核对后才能批准</span></div>
+  <div class="f">
+    <div class="col" style="flex:1">
+      <div class="hd"><span>WL-128 /</span><b>审批：推送并创建 PR</b><span class="kbd">Esc 返回</span></div>
+      <div class="pad" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div><b>改动 · 3 个文件</b><div class="diff" style="margin-top:4px">filter.mjs<br><span class="del">- state = {}</span><br><span class="add">+ state = {...state, owner: null}</span><br><span class="add">+ if (owner === UNASSIGNED) …</span></div></div>
+        <div><b>验证报告 rpt 0917</b><div style="margin-top:4px">✓ 指定负责人<br>✓ 未分配<br>✓ 组合条件<br>✓ 清除单项<br><small style="color:#71717a">绑定 R2 · 基线 V1 · main@7f30c1</small></div></div>
+      </div>
+    </div>
+    <div class="col" style="width:220px;border:0;border-left:1px solid #ececef;background:#fafafa">
+      <div class="hd"><b>你的决定</b></div>
+      <div class="pad">
+        <div class="ck"><i class="y"></i>目标仓库与分支</div>
+        <div class="ck"><i class="y"></i>改动范围</div>
+        <div class="ck"><i></i>验证报告对应 R2</div>
+        <div class="ck"><i></i>交付说明</div>
+        <span class="btn dis">批准（还剩 2 项）</span><span class="btn2">要求补充</span><span class="btn2">拒绝</span>
+      </div>
+    </div>
+  </div>
+  <div class="dn"><div><strong>好处：</strong>范围完整、责任清楚，最符合“批准仅覆盖这一次”的要求，以后也容易审计。</div>
+  <div><strong>代价：</strong>对确认分享、确认基线这类小决定来说太重，每次都要跳页面。</div></div>
+</div>
+
+<div class="do option" data-choice="d3" onclick="toggleSelect(this)">
+  <div class="dh"><b>D3　按分量分级（推荐）</b><span>收件箱用三栏处理所有决定；轻决定当场处理，有外部副作用的批准才进审阅页</span></div>
+  <div class="f">
+    <div class="sd"><div class="it on">收件箱<span class="c">2</span></div><div class="it">我的工作</div><div class="it">私人空间</div></div>
+    <div class="col" style="width:200px">
+      <div class="hd"><b>需要你决定</b><span class="kbd">J / K</span></div>
+      <div class="li sel"><b>批准推送并创建 PR</b><small><span class="m">WL-128</span> · 外部操作 · 协调智能体申请</small></div>
+      <div class="li"><b>确认基线 V2</b><small><span class="m">WL-131</span> · 新增 1 项检查</small></div>
+      <div class="li" style="color:#71717a">被指派 · 订阅更新 ▸</div>
+    </div>
+    <div class="col" style="flex:1;border:0">
+      <div class="hd"><b>批准推送并创建 PR</b><span class="chip">外部操作</span></div>
+      <div class="pad">
+        <div class="kv"><span>仓库</span><span class="m">task-board · wl-128→main</span><span>证据</span><span class="m">R2 · rpt 0917 · 4/4</span><span>改动</span><span>3 个文件 +48 −6</span></div>
+        <p style="color:#71717a;margin:8px 0 0">这个决定会写入外部仓库，需要在审阅页逐项核对。</p>
+        <span class="btn" style="width:150px">打开审阅页 ↵</span>
+        <p style="color:#71717a;margin:10px 0 0;border-top:1px dashed #ececef;padding-top:6px">如果选中的是「确认基线 V2」：这里直接显示新旧差异，并提供「确认」和「退回」两个按钮。</p>
+      </div>
+    </div>
+  </div>
+  <div class="dn"><div><strong>好处：</strong>收件箱成为唯一的决策入口，用键盘就能连续处理；轻决定一步完成，重决定保留完整的审阅流程和留痕。</div>
+  <div><strong>代价：</strong>要给每种决定标明分量（轻 / 重），新增决定类型时必须先归类。</div></div>
+</div>
+
+</div>

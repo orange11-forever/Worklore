@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from worklore.db import Tx
+from worklore.identity.commands import command_conflict, command_lock
 from worklore.identity.session import Session
 
 
@@ -24,10 +25,10 @@ def apply_admin_command(
     action = "disable_agent" if tool_call_limit is None else "set_project_limit"
     payload = json.dumps([action, str(target_id), expected_version, tool_call_limit])
     digest = sha256(payload.encode("ascii")).hexdigest()
-    tx.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-        (f"{actor.org_id}/{command_id}",),
-    )
+    command_lock(tx, actor.org_id, command_id)
+    if tx.execute("SELECT 1 FROM command_receipts WHERE org_id = %s AND command_id = %s",
+                  (actor.org_id, command_id)).fetchone():
+        raise command_conflict()
     receipt = tx.execute(
         """
         SELECT actor_id, input_digest FROM identity_commands
@@ -37,7 +38,7 @@ def apply_admin_command(
     ).fetchone()
     if receipt:
         if receipt["actor_id"] != actor.id or receipt["input_digest"] != digest:
-            raise HTTPException(409, "此操作编号已被其他请求使用，请刷新后重试")
+            raise command_conflict()
         return
 
     if action == "disable_agent":

@@ -1,0 +1,90 @@
+<style>
+  .pw{display:grid;gap:24px}
+  .po{border:2px solid transparent;border-radius:14px;padding:14px;cursor:pointer;background:var(--bg-secondary)}
+  .po.selected{border-color:#4353ff}
+  .ph{display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap}.ph b{font-size:18px}.ph span{color:var(--text-secondary);font-size:14px}
+  .pn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;font-size:13px;color:var(--text-secondary)}.pn strong{color:var(--text-primary)}
+  .f{height:330px;border-radius:10px;overflow:hidden;background:#fff;color:#18181b;font:11.5px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;box-shadow:0 1px 3px #0002;display:flex;flex-direction:column}
+  .f .hd{height:36px;border-bottom:1px solid #ececef;display:flex;align-items:center;padding:0 14px;gap:8px;color:#71717a;flex-shrink:0}.f .hd b{color:#18181b}
+  .f .tabs{display:flex;gap:16px;padding:0 14px;border-bottom:1px solid #ececef;color:#71717a;flex-shrink:0}.f .tabs span{padding:6px 0}.f .tabs .on{color:#18181b;font-weight:600;border-bottom:2px solid #4353ff}
+  .f .m{font-family:"Cascadia Mono",Consolas,monospace;font-size:10.5px;color:#71717a}
+  .f .chip{font-size:10px;padding:0 6px;border-radius:999px;background:#fff4ec;color:#f26b1d}
+  .f .chip.k{background:#f0fdf4;color:#15803d}.f .chip.r{background:#fef2f2;color:#dc2626}.f .chip.p{background:#f1edff;color:#7c5cff}
+  .f .av{width:16px;height:16px;border-radius:4px;background:#f1edff;color:#7c5cff;display:inline-grid;place-items:center;font-size:9px;font-weight:700;flex-shrink:0}
+  .f .av.h{border-radius:50%;background:#fff4ec;color:#f26b1d}
+  .f .now{display:flex;align-items:center;gap:8px;padding:7px 14px;background:#fafafa;border-bottom:1px solid #ececef}
+  .f .ev{display:grid;grid-template-columns:44px 20px 1fr auto;gap:8px;align-items:center;padding:5px 14px;border-bottom:1px solid #f4f4f6}
+  .f .ev.x{background:#fffafa}
+  .f .ev small{color:#71717a}
+  .f .live{width:6px;height:6px;border-radius:50%;background:#7c5cff;box-shadow:0 0 0 3px #7c5cff30;display:inline-block}
+  .f .lanes{display:grid;grid-template-columns:70px repeat(6,1fr);flex:1;font-size:10.5px}
+  .f .lanes div{border-bottom:1px solid #f1f1f3;border-right:1px dashed #f1f1f3;padding:6px 4px;display:flex;align-items:center}
+  .f .lanes .lb{color:#52525b;font-weight:600;border-right:1px solid #ececef}
+  .f .bx{background:#f1edff;color:#5b3fd6;border-radius:4px;padding:1px 5px}
+  .f .bx.r{background:#fef2f2;color:#dc2626}.f .bx.k{background:#f0fdf4;color:#15803d}.f .bx.h{background:#fff4ec;color:#c2560f}
+  .f svg text{font:10.5px "Segoe UI","Microsoft YaHei UI",sans-serif}
+</style>
+
+<h2>需求的「进展」标签页怎么呈现？</h2>
+<p class="subtitle">这是用户最常看的视图：工作现在在谁手里、经历了哪几轮、卡在哪里。三种呈现方式用的是同一份 WL-128 数据。</p>
+
+<div class="pw">
+
+<div class="po option" data-choice="p1" onclick="toggleSelect(this)">
+  <div class="ph"><b>P1　事件时间线（推荐）</b><span>顶部一条“当前在谁手里”，下面按时间排列有效记录，按轮次分组</span></div>
+  <div class="f">
+    <div class="hd"><span>任务看板试点 /</span><b>WL-128 按负责人筛选</b></div>
+    <div class="tabs"><span class="on">进展</span><span>基线 V1</span><span>任务 5</span><span>验证 2</span><span>审批 1</span><span>交付</span></div>
+    <div class="now"><span class="av h">林</span><b>现在在林悦手里</b><span style="color:#71717a">· 审批推送并创建 PR · 已等待 6 分钟</span><span class="chip" style="margin-left:auto">待你决定</span></div>
+    <div class="ev"><span class="m">09:40</span><span class="av h">林</span><span>确认基线 V1 · 4 项检查</span><span class="m">V1</span></div>
+    <div class="ev"><span class="m">10:12</span><span class="av">研</span><span>研发智能体提交 <b>R1</b> → 交给测试</span><span class="m">diff 3c02</span></div>
+    <div class="ev x"><span class="m">10:20</span><span class="av">测</span><span>测试退回 R1：清除负责人时丢失状态条件 <small>· 附复现步骤</small></span><span class="chip r">3/4</span></div>
+    <div class="ev"><span class="m">10:33</span><span class="av">研</span><span>研发智能体提交 <b>R2</b> → 交给测试</span><span class="m">diff a41c</span></div>
+    <div class="ev"><span class="m">10:41</span><span class="av">测</span><span>测试复验 R2 通过</span><span class="chip k">4/4</span></div>
+    <div class="ev"><span class="m">10:44</span><span class="av">协</span><span>协调智能体申请审批 <small>· 讨论 3 条已折叠</small></span><span class="m">rev 0001</span></div>
+  </div>
+  <div class="pn"><div><strong>好处：</strong>轮次再多也能纵向延伸；每行都能点开看证据；和控制台风格最一致，屏幕阅读器友好；讨论默认折叠，只有真正改变状态的记录才显示。</div>
+  <div><strong>代价：</strong>看不出“谁和谁之间在来回”这种关系，并行任务要靠任务标签页来看。</div></div>
+</div>
+
+<div class="po option" data-choice="p2" onclick="toggleSelect(this)">
+  <div class="ph"><b>P2　泳道</b><span>每个参与者一条泳道，横轴是时间，交接是跨泳道的块</span></div>
+  <div class="f">
+    <div class="hd"><span>任务看板试点 /</span><b>WL-128 按负责人筛选</b></div>
+    <div class="tabs"><span class="on">进展</span><span>基线 V1</span><span>任务 5</span><span>验证 2</span><span>审批 1</span><span>交付</span></div>
+    <div class="lanes">
+      <div class="lb">林悦</div><div><span class="bx h">确认 V1</span></div><div></div><div></div><div></div><div></div><div><span class="bx h">审批中 ●</span></div>
+      <div class="lb">协调</div><div></div><div><span class="bx">拆分任务</span></div><div></div><div></div><div></div><div><span class="bx">申请审批</span></div>
+      <div class="lb">研发</div><div></div><div><span class="bx">R1</span></div><div></div><div><span class="bx">R2</span></div><div></div><div></div>
+      <div class="lb">测试</div><div></div><div><span class="bx">写用例</span></div><div><span class="bx r">R1 3/4</span></div><div></div><div><span class="bx k">R2 4/4</span></div><div></div>
+      <div class="lb">陈舟</div><div></div><div></div><div></div><div></div><div></div><div></div>
+    </div>
+  </div>
+  <div class="pn"><div><strong>好处：</strong>并行和来回往返一目了然，能看出谁空闲、谁是瓶颈。</div>
+  <div><strong>代价：</strong>参与者或轮次多了就要横向滚动；文字放不下，只能靠悬停查看；服务端渲染加原生 JS 实现成本较高。</div></div>
+</div>
+
+<div class="po option" data-choice="p3" onclick="toggleSelect(this)">
+  <div class="ph"><b>P3　交接网络图</b><span>沿用现有草图：成员是节点，交接是连线，当前持有者高亮</span></div>
+  <div class="f">
+    <div class="hd"><span>任务看板试点 /</span><b>WL-128 按负责人筛选</b></div>
+    <div class="tabs"><span class="on">进展</span><span>基线 V1</span><span>任务 5</span><span>验证 2</span><span>审批 1</span><span>交付</span></div>
+    <svg viewBox="0 0 700 250" style="flex:1;width:100%;background:radial-gradient(circle at 1px 1px,#e4e4e7 1px,transparent 1.3px) 0 0/18px 18px">
+      <g stroke="#c4c4cc" stroke-width="1.5" fill="none">
+        <path d="M150 60 C 250 60, 270 125, 340 125"/><path d="M380 125 C 450 70, 500 70, 560 70"/>
+        <path d="M380 125 C 450 180, 500 180, 560 180"/><path d="M560 92 L560 158" stroke="#dc2626" stroke-dasharray="4 3"/>
+        <path d="M150 190 C 250 190, 270 125, 340 125"/>
+      </g>
+      <g><rect x="60" y="40" width="100" height="40" rx="8" fill="#fff" stroke="#f26b1d" stroke-width="2"/><text x="78" y="64">● 林悦 · 审批中</text></g>
+      <g><rect x="60" y="170" width="100" height="40" rx="8" fill="#fff" stroke="#e4e4e7"/><text x="85" y="194">陈舟</text></g>
+      <g><rect x="320" y="105" width="90" height="40" rx="8" fill="#fff" stroke="#e4e4e7"/><text x="338" y="129">协调智能体</text></g>
+      <g><rect x="520" y="50" width="110" height="40" rx="8" fill="#fff" stroke="#e4e4e7"/><text x="540" y="74">研发 · R2</text></g>
+      <g><rect x="520" y="160" width="110" height="40" rx="8" fill="#fff" stroke="#e4e4e7"/><text x="540" y="184">测试 · 4/4</text></g>
+      <text x="570" y="128" fill="#dc2626">R1 退回</text>
+    </svg>
+  </div>
+  <div class="pn"><div><strong>好处：</strong>最直观地表达“人和智能体协作”，适合演示和新成员理解，品牌感强。</div>
+  <div><strong>代价：</strong>看不出时间顺序和轮次；节点多了布局会乱；信息密度低，和控制台风格不搭。更适合当项目概览里的一张小图。</div></div>
+</div>
+
+</div>

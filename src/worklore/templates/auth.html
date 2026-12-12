@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="{{ theme | default('system', true) }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}登录 · Worklore{% endblock %}</title>
+  <link rel="icon" href="/brand/worklore-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/ui/worklore.css">
+  <script src="/static/ui/worklore.js" defer></script>
+</head>
+<body class="wl-auth-body">
+  <div class="wl-auth">
+    <aside class="wl-auth__brand wl-brand">
+      <div class="wl-auth__brand-top">
+        <img class="wl-auth__logo" src="/brand/worklore-logo.svg" width="148" height="32" alt="Worklore">
+      </div>
+      <div class="wl-auth__mark" aria-hidden="true">
+        <div class="wl-auth__tile">
+          <img src="/brand/worklore-mark.svg" width="76" height="76" alt="">
+        </div>
+      </div>
+      <p class="wl-auth__tagline">团队协作与证据交接</p>
+    </aside>
+    <main class="wl-auth__panel">
+      <img class="wl-auth__mobile-logo" src="/brand/worklore-logo.svg" width="144" height="31" alt="Worklore">
+      {% block main %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

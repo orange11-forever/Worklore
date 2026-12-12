@@ -1,0 +1,124 @@
+<style>
+  .nw{display:grid;gap:24px}
+  .no{border:2px solid transparent;border-radius:14px;padding:14px;cursor:pointer;background:var(--bg-secondary)}
+  .no.selected{border-color:#4353ff}
+  .nh{display:flex;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap}.nh b{font-size:18px}.nh span{color:var(--text-secondary);font-size:14px}
+  .nn{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;font-size:13px;color:var(--text-secondary)}.nn strong{color:var(--text-primary)}
+  .f{display:flex;height:330px;border-radius:10px;overflow:hidden;background:#fff;color:#18181b;font:11.5px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;box-shadow:0 1px 3px #0002}
+  .f .sd{width:178px;background:#fafafa;border-right:1px solid #ececef;padding:10px 8px;color:#52525b;overflow:hidden}
+  .f .lg{font-weight:700;color:#18181b;display:flex;gap:7px;align-items:center;margin:2px 4px 10px;font-size:13px}
+  .f .lg i{width:14px;height:14px;border-radius:4px;background:linear-gradient(135deg,#3b5bfd,#8b5cf6)}
+  .f .sw{border:1px solid #ececef;background:#fff;border-radius:6px;padding:4px 7px;margin:0 2px 8px;display:flex;justify-content:space-between;color:#18181b}
+  .f .it{padding:3.5px 7px;border-radius:6px;display:flex;gap:6px}
+  .f .it.sub{padding-left:20px}
+  .f .on{background:#fff;color:#18181b;font-weight:600;box-shadow:0 0 0 1px #ececef}
+  .f .g{margin:10px 7px 3px;font-size:10px;letter-spacing:.06em;color:#a1a1aa}
+  .f .c{margin-left:auto;background:#f26b1d;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;font-weight:600}
+  .f .c.n{background:#ececef;color:#52525b}
+  .f .mn{flex:1;display:flex;flex-direction:column;min-width:0}
+  .f .tb{height:38px;border-bottom:1px solid #ececef;display:flex;align-items:center;gap:8px;padding:0 14px;color:#71717a}
+  .f .tb b{color:#18181b}
+  .f .tabs{display:flex;gap:16px;padding:0 14px;border-bottom:1px solid #ececef;color:#71717a}
+  .f .tabs span{padding:7px 0}.f .tabs .on2{color:#18181b;font-weight:600;border-bottom:2px solid #4353ff}
+  .f .ct{padding:12px 14px;color:#71717a;flex:1}
+  .f .row{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid #f1f1f3;color:#18181b}
+  .f .row span:first-child{font-family:"Cascadia Mono",Consolas,monospace;color:#71717a;width:52px}
+  .f .chip{margin-left:auto;font-size:10.5px;padding:0 7px;border-radius:999px;background:#fff4ec;color:#f26b1d}
+  .f .chip.k{background:#f0fdf4;color:#15803d}.f .chip.r{background:#fef2f2;color:#dc2626}.f .chip.p{background:#f1edff;color:#7c5cff}
+  .f .kbd{margin-left:auto;border:1px solid #ececef;border-radius:5px;padding:0 6px;font-size:10px;color:#a1a1aa;background:#fff}
+</style>
+
+<h2>导航怎么组织？</h2>
+<p class="subtitle">都用 B1 配色。核心差异：用户打开 Worklore 首先落在哪里，以及需求、任务、审批、经验这些对象挂在哪一层。</p>
+
+<div class="nw">
+
+<div class="no option" data-choice="n1" onclick="toggleSelect(this)">
+  <div class="nh"><b>N1　以项目为中心</b><span>设计文档的现状：侧栏列项目，进入项目后用标签页切换对象</span></div>
+  <div class="f">
+    <div class="sd">
+      <div class="lg"><i></i>Worklore</div>
+      <div class="it">收件箱<span class="c">2</span></div>
+      <div class="it">私人空间</div>
+      <div class="g">项目</div>
+      <div class="it on">任务看板试点</div>
+      <div class="it">移动端改版</div>
+      <div class="it">周报自动化</div>
+      <div class="g">组织</div>
+      <div class="it">智能体</div><div class="it">成员与授权</div>
+    </div>
+    <div class="mn">
+      <div class="tb"><b>任务看板试点</b></div>
+      <div class="tabs"><span>概览</span><span class="on2">需求</span><span>任务</span><span>审批</span><span>交付</span><span>经验</span></div>
+      <div class="ct">
+        <div class="row"><span>WL-128</span>按负责人筛选<em class="chip">待审批</em></div>
+        <div class="row"><span>WL-131</span>按标签筛选<em class="chip p">执行中</em></div>
+        <div class="row"><span>WL-120</span>批量归档<em class="chip k">已交付</em></div>
+      </div>
+    </div>
+  </div>
+  <div class="nn"><div><strong>好处：</strong>心智最简单，一个项目一个家；权限边界和页面边界一致。</div>
+  <div><strong>代价：</strong>跨项目看“所有等我审批的东西”只能靠收件箱；项目多了侧栏会很长；6 个标签里审批、交付其实都是需求的一部分，层级重复。</div></div>
+</div>
+
+<div class="no option" data-choice="n2" onclick="toggleSelect(this)">
+  <div class="nh"><b>N2　以个人工作为中心</b><span>顶层是“我的”视图，项目退为顶部切换器和筛选条件</span></div>
+  <div class="f">
+    <div class="sd">
+      <div class="lg"><i></i>Worklore</div>
+      <div class="sw">全部项目 <span>▾</span></div>
+      <div class="it">收件箱<span class="c">2</span></div>
+      <div class="it on">需求</div>
+      <div class="it">任务</div>
+      <div class="it">审批<span class="c n">1</span></div>
+      <div class="it">交付</div>
+      <div class="it">经验</div>
+      <div class="g">个人</div>
+      <div class="it">私人空间</div><div class="it">我的助理</div>
+    </div>
+    <div class="mn">
+      <div class="tb"><b>需求</b><span>· 全部项目</span><span class="kbd">筛选</span></div>
+      <div class="ct">
+        <div class="row"><span>WL-128</span>按负责人筛选 · 任务看板试点<em class="chip">待审批</em></div>
+        <div class="row"><span>MB-014</span>底部导航改版 · 移动端改版<em class="chip r">阻塞</em></div>
+        <div class="row"><span>WK-003</span>周报模板 · 周报自动化<em class="chip p">执行中</em></div>
+      </div>
+    </div>
+  </div>
+  <div class="nn"><div><strong>好处：</strong>跨项目一眼看全，适合同时参与多个项目的负责人；侧栏长度固定。</div>
+  <div><strong>代价：</strong>项目的目标、基线、成员这些“项目级事实”没有固定位置；容易混淆不同项目的授权边界，和“私人/项目/组织三层隔离”的设计相冲突。</div></div>
+</div>
+
+<div class="no option" data-choice="n3" onclick="toggleSelect(this)">
+  <div class="nh"><b>N3　三层分区（推荐）</b><span>侧栏按「我的 / 项目 / 组织」分区，与权限三层一致；审批和交付收进需求详情</span></div>
+  <div class="f">
+    <div class="sd">
+      <div class="lg"><i></i>Worklore<span class="kbd">Ctrl K</span></div>
+      <div class="it">收件箱<span class="c">2</span></div>
+      <div class="it">我的工作</div>
+      <div class="it">私人空间</div>
+      <div class="g">项目</div>
+      <div class="it">▾ 任务看板试点</div>
+      <div class="it sub on">需求</div>
+      <div class="it sub">任务</div>
+      <div class="it sub">经验</div>
+      <div class="it sub">活动</div>
+      <div class="it">▸ 移动端改版</div>
+      <div class="g">组织</div>
+      <div class="it">智能体 · 成员 · 授权</div>
+    </div>
+    <div class="mn">
+      <div class="tb"><span>任务看板试点 /</span><b>WL-128 按负责人筛选</b></div>
+      <div class="tabs"><span class="on2">进展</span><span>基线 V1</span><span>任务 5</span><span>验证 2</span><span>审批 1</span><span>交付</span></div>
+      <div class="ct">
+        <div class="row"><span>R1</span>研发提交 → 测试 3/4 退回<em class="chip r">失败</em></div>
+        <div class="row"><span>R2</span>研发修复 → 测试 4/4<em class="chip k">通过</em></div>
+        <div class="row"><span>审批</span>推送 wl-128 并创建 PR · 林悦<em class="chip">待你决定</em></div>
+      </div>
+    </div>
+  </div>
+  <div class="nn"><div><strong>好处：</strong>“我的”解决跨项目，“项目”保留项目级事实，“组织”只对管理员显示；需求成为核心对象，审批/交付/验证都在它的详情里，从一条 PR 能顺着追回需求。Ctrl K 全局跳转。</div>
+  <div><strong>代价：</strong>侧栏结构比 N1 多一层，需要做折叠记忆；“我的工作”和收件箱的边界要定义清楚（收件箱 = 需要我决定；我的工作 = 我负责或我委托的）。</div></div>
+</div>
+
+</div>
