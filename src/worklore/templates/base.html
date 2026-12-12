@@ -9,6 +9,7 @@
   <title>{% block title %}Worklore{% endblock %}</title>
   <link rel="icon" href="/brand/worklore-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/ui/worklore.css">
+  <script src="/static/ui/worklore.js" defer></script>
 </head>
 <body data-actor-id="{{ shell.actor_id or '' }}" data-org-id="{{ shell.org.id if shell.org else '' }}" data-context-version="{{ shell.context_version if shell.context_version is not none else '' }}">
   <div id="wl-live" class="wl-sr-only" aria-live="polite"></div>
