@@ -1,5 +1,7 @@
 # Worklore 前端基础 Implementation Plan
 
+> F01–F05 已在本分支实现。下文保留实施时的分工与步骤。后续范围见[多账号与智能组织计划](2026-12-12-worklore-v0.1-multi-account.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal**　落地前端设计的共用部分：颜色变量与两套主题、页面框架与侧栏、组件宏、局部刷新与快捷键脚本、组件样板页；并把现有的登录、首页、私人空间迁到新框架。之后的 A01–A08、T03–T16 页面直接套用。
