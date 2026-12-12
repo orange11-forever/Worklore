@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import empty_state %}
+
+{% block title %}收件箱 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<span class="wl-breadcrumbs__cur">收件箱</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>收件箱</h1>
+    <p class="wl-muted">需要你确认、裁决或批准的事项会汇总在这里。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  {{ empty_state("没有需要你决定的事项") }}
+</div>
+{% endblock %}

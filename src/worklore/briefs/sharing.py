@@ -21,6 +21,8 @@ from worklore.identity.policy import (
     owned_draft, project_scope, record_denial, selected_fields,
 )
 from worklore.identity.session import SESSION_COOKIE, Actor, Session, check_write, find_session
+from worklore.ui.context import build_shell
+from worklore.ui.render import render
 
 
 _PREVIEW_KEY = token_bytes(32)
@@ -179,8 +181,9 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                         "values": values, "command_id": command.id,
                         "token": _preview_signature(session, command, project, values),
                     }
-        return templates.TemplateResponse(request, "private.html", context | {
-            "session": session, "draft": draft, "preview": preview, "grants": grants,
+            shell = build_shell(tx, request, session, current="private")
+        return render(request, templates, "private.html", context | {
+            "shell": shell, "session": session, "draft": draft, "preview": preview, "grants": grants,
             "labels": SHAREABLE, "uuid4": uuid4,
         })
 

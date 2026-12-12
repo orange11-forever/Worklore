@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "components/identity.html" import nameplate %}
+{% from "components/status.html" import status_chip %}
+{% from "components/forms.html" import command_fields %}
+{% from "components/feedback.html" import empty_state %}
+
+{% block title %}智能体 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<span>组织</span>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">智能体</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>组织智能体</h1>
+    <p class="wl-muted">管理当前组织中共享的智能体启用状态。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+
+  {% if agents %}
+  <table class="wl-table">
+    <thead>
+      <tr>
+        <th scope="col">智能体</th>
+        <th scope="col">状态</th>
+        <th scope="col">操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for agent in agents %}
+      <tr>
+        <td>{{ nameplate({'display_name': agent.display_name, 'username': agent.slug, 'kind': 'org_agent', 'owner_name': none, 'departed': false}) }}</td>
+        <td>{{ status_chip('ok', '可用') if agent.enabled else status_chip('neutral', '已停用') }}</td>
+        <td>
+          {% if agent.enabled %}
+          <form action="/agents/{{ agent.id }}/disable" method="post">
+            {{ command_fields(shell.csrf_token, agent.version, uuid4()) }}
+            <button class="wl-btn wl-btn--secondary" type="submit" aria-label="停用{{ agent.display_name }}" data-write>停用</button>
+          </form>
+          {% else %}
+          <span class="wl-muted">—</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  {{ empty_state("组织里还没有共享智能体") }}
+  {% endif %}
+</div>
+{% endblock %}
