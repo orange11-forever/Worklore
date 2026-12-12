@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "worklore"
 version = "0.1.0"
-description = "Worklore team workspace"
+description = "A multi-organization workspace for teams, personal assistants and shared agents, with scoped delegation and private drafts."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

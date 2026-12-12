@@ -18,7 +18,7 @@ def read_password(label: str) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="worklore", description="Worklore 试点工作空间")
+    parser = argparse.ArgumentParser(prog="worklore", description="Worklore 智能组织协作平台，支持多组织工作空间、个人委托与项目分享")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="执行 PostgreSQL 数据库迁移")
     commands.add_parser("seed-pilot", help="交互创建试点组织与账号")

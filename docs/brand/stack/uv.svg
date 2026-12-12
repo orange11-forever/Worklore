@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="55" height="28" viewBox="0 0 55 28" role="img" aria-label="uv">
+  <title>uv</title>
+  <style>
+    .badge { fill: #f7f9fc; stroke: #dce3ed }
+    .mark { fill: #9148CD }
+    text { fill: #243653 }
+    @media (prefers-color-scheme: dark) {
+      .badge { fill: #161e2d; stroke: #334057 }
+      .mark { fill: #DE92FF }
+      text { fill: #e6edf7 }
+    }
+  </style>
+  <rect class="badge" x=".5" y=".5" width="54" height="27" rx="7"/>
+  <svg class="mark" x="9" y="6" width="16" height="16" viewBox="0 0 24 24">
+    <path d="m0 .1058.0504 11.9496.0403 9.5597c.0055 1.3199 1.08 2.3854 2.4 2.3798l9.5596-.0403 5.9749-.0252.6075-.0026c1.316-.0056 2.3799-1.0963 2.3799-2.4123h1.0946v2.3894L24 23.9042 23.8992.005 12.9056.0513l.0463 9.5245v5.9637h-1.9583L11.04 9.584 10.9936.0594Z"/>
+  </svg>
+  <text x="31" y="18.2" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="bold">uv</text>
+</svg>

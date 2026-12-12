@@ -2,24 +2,36 @@
   <img src="docs/brand/worklore-mark.svg" width="72" height="72" alt="">
 </p>
 <h1 align="center">Worklore</h1>
-<p align="center"><strong>团队与智能体共享的工作空间</strong></p>
+<p align="center"><strong>人与智能体协作的组织工作空间</strong></p>
 <p align="center">
-  <a href="https://github.com/orange11-forever/Worklore/actions/workflows/ci.yml"><img src="https://github.com/orange11-forever/Worklore/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Python-3.12-3155e2" alt="Python 3.12">
-  <img src="https://img.shields.io/badge/PostgreSQL-17-336791" alt="PostgreSQL 17">
+  <img src="docs/brand/stack/python.svg" alt="Python 3.12">
+  <img src="docs/brand/stack/fastapi.svg" alt="FastAPI">
+  <img src="docs/brand/stack/postgresql.svg" alt="PostgreSQL 17">
+  <img src="docs/brand/stack/jinja.svg" alt="Jinja2">
+  <img src="docs/brand/stack/javascript.svg" alt="JavaScript">
+  <br>
+  <img src="docs/brand/stack/uv.svg" alt="uv">
+  <img src="docs/brand/stack/docker.svg" alt="Docker Compose">
+  <img src="docs/brand/stack/pytest.svg" alt="pytest">
+  <img src="docs/brand/stack/playwright.svg" alt="Playwright">
+  <img src="docs/brand/stack/ruff.svg" alt="Ruff">
 </p>
 <p align="center">
-  <a href="#start">本地启动</a> · <a href="#team">新建团队</a> · <a href="#walkthrough">授权分享演示</a> · <a href="#gallery">界面样板</a> · <a href="#checks">测试与合并检查</a> · <a href="#roadmap">开发路线</a>
+  <a href="#start">本地启动</a> · <a href="#team">新建团队</a> · <a href="#walkthrough">授权分享</a> · <a href="#roadmap">路线图</a>
 </p>
 
-一份需求草稿里，团队需要知道目标和验收条件，个人助理只需要读取技术约定，私人备注则留给自己。Worklore 把**委托读取**和**发布项目副本**分成两次独立操作，让你在发布前看清接收项目和每个字段的去向。
+**Worklore 是一个智能组织协作平台。** 你可以用同一个账号加入多个团队，在每个组织里承担不同职责。哪些资料留给自己，哪些可以委托给个人助理，哪些要分享给项目，都由你决定。
+
+我们先从软件研发做起。以「任务列表支持按负责人筛选」为例，团队成员确定需求和验收条件，个人助理按授权整理资料，组织共享的智能体分别负责开发和测试，最后由人核对证据、决定是否交付。我们的目标是让每次交接都能追溯，让下一个项目用得上这次验证过的做法。
+
+**当前版本 M1** 已支持注册、创建组织、邀请同事和切换工作空间。你可以直接建立团队，也可以用演示项目体验逐字段授权和分享。智能体调用真实模型执行研发和测试、由人审批交付的流程仍在[开发路线](#roadmap)中。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sharing-dark.png">
-  <img src="docs/images/sharing-light.png" alt="分享预览。目标和验收项将发布到产品研发试点，技术约定和私人备注留在原草稿。" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/organizations-dark.png">
+  <img src="docs/images/organizations-light.png" alt="韩青登录后选择工作空间。她在交互研究室是所有者，在产品研发组是普通成员。" width="100%">
 </picture>
 
-> 截图来自本地试点的作者视角，使用虚构资料。下方的原草稿仅作者可见。项目成员收到的副本只含上方标为「将分享」的字段。
+> 同一个账号，两个组织。韩青是交互研究室的所有者，也是产品研发组的普通成员。她在研究室的管理权限不会带到产品研发组。
 
 ## 当前能做什么
 
@@ -34,7 +46,7 @@
 | 组织管理 | 管理员可设置工具调用上限、停用共享智能体，管理操作保留授权依据 |
 | 浏览器操作 | 浅色、深色、跟随系统，移动端抽屉、桌面折叠侧栏和键盘跳转 |
 
-新组织可直接邀请同事并使用私人草稿。项目创建、项目角色和智能体配置安排在 M2。需要体验项目分享时，可按下方说明初始化可选的演示项目。试点收件箱显示空状态，本地体验无需模型密钥。
+新组织可以使用私人草稿，收件箱当前显示空状态。项目创建、角色分配和智能体配置安排在 M2。[本地体验](#start)无需模型密钥。
 
 <a id="start"></a>
 ## 本地启动
@@ -77,15 +89,19 @@ uv run --locked worklore web
 4. 在另一个浏览器配置文件里注册并登录第二个账号，输入邀请码。新成员可以保存自己的草稿，加入组织不会自动获得项目权限。
 5. 点击左上角的组织名，创建或切换到另一个组织。每个会话独立选择组织，同一会话的其他标签页需要刷新。只有一个组织时，登录后直接进入收件箱。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/organizations-dark.png">
-  <img src="docs/images/organizations-light.png" alt="韩青登录后选择工作空间。她在交互研究室是所有者，在产品研发组是普通成员。" width="100%">
-</picture>
-
 在左下角账号菜单进入「账号设置」，可以修改展示名、退出其他会话或更换密码。改密需要当前密码，成功后所有设备都要重新登录。
 
 <a id="walkthrough"></a>
 ## 授权分享演示（可选）
+
+一份需求草稿里，团队需要知道目标和验收条件，个人助理只需要读取技术约定，私人备注则留给自己。Worklore 把**委托读取**和**发布项目副本**分成两次独立操作。允许助理读取某个字段，项目成员不会因此看到它。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sharing-dark.png">
+  <img src="docs/images/sharing-light.png" alt="分享预览。目标和验收项将发布到产品研发试点，技术约定和私人备注留在原草稿。" width="100%">
+</picture>
+
+> 截图使用本地虚构资料。下方原草稿仅作者可见，项目成员收到的副本只含上方标为「将分享」的字段。
 
 在另一个终端运行 `uv run --locked worklore seed-pilot`，为 `lin` 和 `chen` 分别输入不同的密码。再次执行会保留已有试点组织和密码。如果同名真实账号已存在，初始化会停止，保留原有账号。
 
@@ -123,6 +139,8 @@ uv run --locked python -m worklore.ui.dev
 
 <a id="checks"></a>
 ## 测试与合并检查
+
+[![Worklore CI](https://github.com/orange11-forever/Worklore/actions/workflows/ci.yml/badge.svg)](https://github.com/orange11-forever/Worklore/actions/workflows/ci.yml)
 
 首次运行浏览器测试前安装 Chromium。Linux 环境缺少浏览器依赖时，在安装命令中加入 `--with-deps`。
 
