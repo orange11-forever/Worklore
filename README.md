@@ -7,7 +7,7 @@ Worklore 是用于团队协作与任务交接的工作空间。试点中，林�
 安装 Python 3.12、uv 和 Docker Compose。在仓库根目录运行以下 PowerShell 命令。已有 `.env` 时沿用其中的连接配置。
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath '.env')) { Copy-Item -LiteralPath '.env.example' -Destination '.env' }
 uv sync --python 3.12
 docker compose up -d --wait db test-db
 uv run worklore migrate

@@ -33,6 +33,7 @@ class Session:
     display_name: str
     csrf_token: str
     is_admin: bool
+    actor_version: int
 
 
 def hash_password(password: str) -> str:
@@ -85,7 +86,7 @@ def find_session(tx: Tx, token: str | None, *, lock: bool = False) -> Session | 
     if digest is None:
         return None
     query = """
-        SELECT a.id, a.org_id, a.kind, a.owner_id, a.display_name, a.is_admin, s.csrf_token
+        SELECT a.id, a.org_id, a.kind, a.owner_id, a.display_name, a.is_admin, a.version, s.csrf_token
         FROM sessions AS s JOIN actors AS a ON a.id = s.actor_id
         WHERE s.token_hash = %s AND s.expires_at > CURRENT_TIMESTAMP
           AND a.kind = 'human' AND a.enabled
@@ -96,7 +97,7 @@ def find_session(tx: Tx, token: str | None, *, lock: bool = False) -> Session | 
     if row is None:
         return None
     actor = Actor(row["id"], row["org_id"], row["kind"], row["owner_id"])
-    return Session(actor, row["display_name"], row["csrf_token"], row["is_admin"])
+    return Session(actor, row["display_name"], row["csrf_token"], row["is_admin"], row["version"])
 
 
 def close_session(tx: Tx, token: str | None) -> None:

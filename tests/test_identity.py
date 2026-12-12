@@ -98,3 +98,39 @@ def test_administration_requires_csrf_and_org_role(case):
         agent = tx.execute("SELECT enabled, version FROM actors WHERE id = %s", (agent_id,)).fetchone()
         assert agent == {"enabled": False, "version": 2}
         assert tx.execute("SELECT count(*) AS count FROM identity_commands").fetchone()["count"] == 2
+
+
+def test_admin_audit_preserves_authorization_after_revocation(case):
+    assert case.login("lin").status_code == 303
+    with case.app.state.transaction() as tx:
+        project = tx.execute("SELECT id, org_id FROM projects").fetchone()
+    path = f"/projects/{project['id']}/limits"
+    command_id = uuid4()
+    fields = {"expected_version": 1, "tool_call_limit": 12, "command_id": str(command_id)}
+    assert case.post("lin", path, **fields).status_code == 303
+
+    with case.app.state.transaction() as tx:
+        actor = tx.execute(
+            """
+            UPDATE actors SET is_admin = false, version = version + 1
+            WHERE slug = 'lin' AND org_id = %s RETURNING id
+            """,
+            (project["org_id"],),
+        ).fetchone()
+    assert case.post("lin", path, **fields).status_code == 403
+
+    with case.app.state.transaction() as tx:
+        audit = tx.execute(
+            """
+            SELECT actor_id, org_id, authorization_role, authorization_actor_version, result_version
+            FROM identity_commands WHERE command_id = %s
+            """,
+            (command_id,),
+        ).fetchone()
+        assert audit == {
+            "actor_id": actor["id"],
+            "org_id": project["org_id"],
+            "authorization_role": "organization_admin",
+            "authorization_actor_version": 1,
+            "result_version": 2,
+        }

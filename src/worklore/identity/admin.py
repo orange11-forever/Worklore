@@ -68,8 +68,9 @@ def apply_admin_command(
     tx.execute(
         """
         INSERT INTO identity_commands
-            (org_id, command_id, actor_id, action, target_id, input_digest, result_version)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (org_id, command_id, actor_id, action, target_id, input_digest, result_version,
+             authorization_role, authorization_actor_version)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'organization_admin', %s)
         """,
-        (actor.org_id, command_id, actor.id, action, target_id, digest, result["version"]),
+        (actor.org_id, command_id, actor.id, action, target_id, digest, result["version"], session.actor_version),
     )
