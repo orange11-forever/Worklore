@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 import pytest
@@ -520,6 +521,44 @@ def test_delegated_read_retry_consumes_quota_once_and_rechecks_authority(sharing
     with pytest.raises(HTTPException) as denied:
         sharing.read_delegated(draft_id, **command)
     assert denied.value.status_code in (403, 409)
+
+
+@pytest.mark.parametrize("delegated", [False, True], ids=["owned", "delegated"])
+def test_draft_read_waits_for_profile_before_locking_owner(sharing, delegated):
+    from worklore.identity.policy import owned_draft, read_delegated_fields
+    from worklore.identity.session import Actor
+
+    draft = UUID(sharing.create("lin"))
+    assistant = sharing.assistant()
+    owner = Actor(assistant.owner_id, assistant.org_id, "human", None)
+    if delegated:
+        assert sharing.grant(draft).status_code == 303
+
+    def read(tx):
+        if delegated:
+            return read_delegated_fields(tx, assistant, draft, sharing.project_id)[1]["goal"]
+        return owned_draft(tx, owner, draft)["goal"]
+
+    with sharing.transaction() as reader, ThreadPoolExecutor(max_workers=1) as pool:
+        reader_pid = reader.info.backend_pid
+        with sharing.transaction() as profile:
+            profile.execute("SELECT id FROM accounts WHERE login_key = 'lin' FOR UPDATE")
+            result = pool.submit(read, reader)
+            deadline = monotonic() + 5
+            while not profile.execute(
+                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s)) AS waiting", (reader_pid,),
+            ).fetchone()["waiting"]:
+                if result.done():
+                    result.result()
+                    pytest.fail("Read did not wait for the account")
+                assert monotonic() < deadline, "Reader did not reach the account lock"
+                sleep(0.01)
+
+            # A conflicting owner lock here would complete the deadlock cycle.
+            profile.execute("SELECT id FROM actors WHERE id = %s FOR NO KEY UPDATE NOWAIT", (owner.id,))
+            profile.execute("UPDATE accounts SET display_name = '新名字' WHERE login_key = 'lin'")
+            profile.execute("UPDATE actors SET display_name = '新名字' WHERE id = %s", (owner.id,))
+        assert result.result(timeout=5) == "增加筛选"
 
 
 @pytest.mark.parametrize("retry_same_command", [False, True])
