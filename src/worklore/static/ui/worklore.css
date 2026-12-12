@@ -1856,3 +1856,66 @@ textarea {
 }
 
 /* 5 pages */
+.wl-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 1080px;
+}
+
+.wl-gallery__intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wl-gallery__links,
+.wl-gallery__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wl-gallery__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.wl-gallery__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.wl-gallery__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+}
+
+.wl-gallery__card,
+.wl-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--bg);
+}
+
+.wl-onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 720px;
+}
+
+.wl-muted {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}

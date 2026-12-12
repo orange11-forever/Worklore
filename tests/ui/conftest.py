@@ -3,6 +3,7 @@ from collections.abc import Callable
 
 import pytest
 from fastapi import Request
+from fastapi.testclient import TestClient
 from fastapi.templating import Jinja2Templates
 
 from worklore.db import PACKAGE
@@ -224,3 +225,10 @@ def all_macro_samples(macro: Callable[..., str]) -> list[str]:
             ],
         ),
     ]
+
+
+@pytest.fixture
+def dev_client() -> TestClient:
+    from worklore.ui.dev import build_dev_app
+
+    return TestClient(build_dev_app())

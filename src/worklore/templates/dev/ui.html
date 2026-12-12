@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% from "components/identity.html" import avatar, nameplate %}
+{% from "components/status.html" import status_chip %}
+{% from "components/data.html" import mono_id, kv_list, role_chips %}
+{% from "components/feedback.html" import empty_state, banner %}
+{% from "components/forms.html" import command_fields, member_picker %}
+{% from "components/evidence.html" import timeline, diff_view, field_preview, checklist %}
+
+{% block title %}组件样板 · Worklore{% endblock %}
+
+{% block breadcrumbs %}
+<a href="/dev/ui">界面样板</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">组件库与评审样本</span>
+{% endblock %}
+
+{% block page_actions %}
+<a class="wl-btn wl-btn--secondary" href="/dev/ui?theme=light">浅色</a>
+<a class="wl-btn wl-btn--secondary" href="/dev/ui?theme=dark">深色</a>
+{% endblock %}
+
+{% block main %}
+<div class="wl-gallery">
+  {{ banner("warn", "组件样板 · 虚构数据") }}
+
+  <header class="wl-gallery__intro">
+    <h1>Worklore 前端组件样板</h1>
+    <p class="wl-muted">以 WL-128 任务交接为样本，覆盖浅色 / 深色主题与交接文档要求的评审状态。</p>
+    <div class="wl-gallery__links">
+      {% for v in variants %}
+      <a class="wl-btn wl-btn--secondary" href="/dev/ui/shell/{{ v }}">框架：{{ v }}</a>
+      {% endfor %}
+      <a class="wl-btn wl-btn--secondary" href="/dev/ui/fragment/1">局部刷新演示</a>
+      <a class="wl-btn wl-btn--secondary" href="/dev/ui/form">防重复提交演示</a>
+    </div>
+  </header>
+
+  <section id="c-buttons" class="wl-gallery__section">
+    <h2>按钮</h2>
+    <div class="wl-gallery__row">
+      <button type="button" class="wl-btn wl-btn--primary" data-write>批准推送与 PR</button>
+      <button type="button" class="wl-btn wl-btn--secondary">要求补充</button>
+      <button type="button" class="wl-btn wl-btn--text">查看历史</button>
+      <button type="button" class="wl-btn wl-btn--danger" data-write>拒绝并退回</button>
+      <button type="button" class="wl-btn wl-btn--primary" disabled>不可用主按钮</button>
+    </div>
+  </section>
+
+  <section id="c-status" class="wl-gallery__section">
+    <h2>状态标签</h2>
+    <div class="wl-gallery__row">
+      {{ status_chip("ok", "4/4 通过") }}
+      {{ status_chip("bad", "3/4 退回") }}
+      {{ status_chip("warn", "已阻塞") }}
+      {{ status_chip("human", "待你决定") }}
+      {{ status_chip("agent", "执行中") }}
+      {{ status_chip("neutral", "已归档") }}
+    </div>
+  </section>
+
+  <section id="c-avatar" class="wl-gallery__section">
+    <h2>身份头像</h2>
+    <div class="wl-gallery__row">
+      {{ avatar(samples.people.lin) }}
+      {{ avatar(samples.people.personal) }}
+      {{ avatar(samples.people.dev) }}
+      {{ avatar(samples.people.departed) }}
+    </div>
+  </section>
+
+  <section id="c-nameplate" class="wl-gallery__section">
+    <h2>身份名牌与同名消歧</h2>
+    <div class="wl-gallery__row">
+      {{ nameplate(samples.people.zhou_a, disambiguate=true) }}
+      {{ nameplate(samples.people.zhou_b, disambiguate=true) }}
+      {{ nameplate(samples.people.personal) }}
+      {{ nameplate(samples.people.tester) }}
+      {{ nameplate(samples.people.departed) }}
+    </div>
+  </section>
+
+  <section id="c-member-picker" class="wl-gallery__section">
+    <h2>成员选择器（0 / 1 / 3 / 30 候选评审样本）</h2>
+    <div class="wl-gallery__grid">
+      {% for size in (0, 1, 3, 30) %}
+      <div class="wl-gallery__card">
+        <h3>候选人数：{{ size }}</h3>
+        {{ member_picker("picker_" ~ size, samples.candidates[size], selected="cand-01" if size > 0 else none, search_url="/dev/ui/members?size=" ~ size if size > 20 else none) }}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="c-role-chips" class="wl-gallery__section">
+    <h2>角色组合</h2>
+    <div class="wl-gallery__stack">
+      <div>{{ role_chips(("owner", "technical", "reviewer")) }}</div>
+      <div>{{ role_chips(("owner", "reviewer"), name="project_roles", choices=("owner", "technical", "collaborator", "reviewer", "observer")) }}</div>
+    </div>
+  </section>
+
+  <section id="c-mono-id" class="wl-gallery__section">
+    <h2>等宽标识</h2>
+    <div class="wl-gallery__row">
+      {{ mono_id("WL-128", href="#c-timeline") }}
+      {{ mono_id("a41c9e2") }}
+      {{ mono_id("rpt 0917", href="#c-diff") }}
+    </div>
+  </section>
+
+  <section id="c-table" class="wl-gallery__section">
+    <h2>数据表</h2>
+    <table class="wl-table">
+      <thead>
+        <tr>
+          <th scope="col">编号</th>
+          <th scope="col">任务</th>
+          <th scope="col">执行者</th>
+          <th scope="col">状态</th>
+          <th scope="col">证据</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in samples.table_rows %}
+        <tr class="{% if row.selected %}is-selected{% endif %}">
+          <td>{{ mono_id(row.id) }}</td>
+          <td>{{ row.title }}</td>
+          <td>{{ nameplate(row.actor) }}</td>
+          <td>{{ status_chip(row.state[0], row.state[1]) }}</td>
+          <td>{{ mono_id(row.evidence) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="c-kv" class="wl-gallery__section">
+    <h2>键值列表</h2>
+    {{ kv_list(samples.kv_pairs) }}
+  </section>
+
+  <section id="c-timeline" class="wl-gallery__section">
+    <h2>进展时间线（WL-128）</h2>
+    {{ timeline(samples.timeline_events) }}
+  </section>
+
+  <section id="c-diff" class="wl-gallery__section">
+    <h2>差异视图</h2>
+    {{ diff_view(samples.diff_files) }}
+  </section>
+
+  <section id="c-field-preview" class="wl-gallery__section">
+    <h2>字段预览</h2>
+    {{ field_preview(samples.field_preview) }}
+  </section>
+
+  <section id="c-checklist" class="wl-gallery__section">
+    <h2>审阅核对清单</h2>
+    <form method="post" action="/dev/ui/form">
+      {{ command_fields(shell.csrf_token, 1, "cmd-dev-1") }}
+      {{ checklist("checks", samples.checklist) }}
+    </form>
+  </section>
+
+  <section id="c-dialog" class="wl-gallery__section">
+    <h2>浮层与对话框</h2>
+    <p class="wl-muted">全局快速跳转使用原生 <code>&lt;dialog id="wl-jump"&gt;</code>，按 <code>Ctrl K</code> 或点击侧栏「跳转…」打开。</p>
+    <div class="wl-panel">
+      <p>示例确认框内容：本次批准仅覆盖推送 <code>wl-128</code> 分支一次，并创建一条待评审 PR。</p>
+    </div>
+  </section>
+
+  <section id="c-banner" class="wl-gallery__section">
+    <h2>横幅</h2>
+    <div class="wl-gallery__stack">
+      {{ banner("warn", "演示数据 · 结果为预设") }}
+      {{ banner("bad", "部分交付：分支已推送但尚未创建 PR", action={"label": "查看对账", "href": "#c-kv"}) }}
+      {{ banner("ok", "R2 独立复验 4/4 全部通过") }}
+    </div>
+  </section>
+
+  <section id="c-empty" class="wl-gallery__section">
+    <h2>空状态</h2>
+    <div class="wl-gallery__grid">
+      {{ empty_state("没有需要你决定的事项") }}
+      {{ empty_state("组织里还没有共享智能体，研发、测试和协调是可配置的能力。", action={"label": "新建智能体", "href": "#c-buttons"}) }}
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block inspector %}
+<div class="wl-gallery__stack">
+  <h2>检查面板 · 审批 T-5</h2>
+  {{ kv_list(samples.kv_pairs) }}
+  <button type="button" class="wl-btn wl-btn--primary" data-write>去审阅页处理</button>
+</div>
+{% endblock %}
