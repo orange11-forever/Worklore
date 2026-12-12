@@ -50,12 +50,11 @@ def register(tx: Tx, login: str, display_name: str, password: str) -> UUID:
     return create_account(tx, login, display_name, password)
 
 
-def allow_attempt(tx: Tx, request: Request, login: str, action: str) -> bool:
+def _count_attempts(tx: Tx, limits: dict[tuple[str | None, ...], int]) -> bool:
     """Commit this short transaction even if subsequent credential checks fail."""
-    host = request.client.host if request.client else ""
     tx.execute("DELETE FROM credential_attempts WHERE expires_at <= statement_timestamp()")
-    for identifier, limit in ((None, 80), (normalize_login(login), 8)):
-        bucket = sha256(json.dumps([action, host, identifier]).encode()).digest()
+    for scope, limit in limits.items():
+        bucket = sha256(json.dumps(scope).encode()).digest()
         counted = tx.execute(
             """INSERT INTO credential_attempts (bucket) VALUES (%s)
                ON CONFLICT (bucket) DO UPDATE SET attempts = credential_attempts.attempts + 1
@@ -65,6 +64,11 @@ def allow_attempt(tx: Tx, request: Request, login: str, action: str) -> bool:
         if counted is None:
             return False
     return True
+
+
+def allow_attempt(tx: Tx, request: Request, login: str, action: str) -> bool:
+    host = request.client.host if request.client else ""
+    return _count_attempts(tx, {(action, host, None): 80, (action, host, normalize_login(login)): 8})
 
 
 def change_password(tx: Tx, account_id: UUID, current: str, replacement: str) -> None:
@@ -235,14 +239,21 @@ def register_account_routes(app: FastAPI, templates: Jinja2Templates, cookie_opt
         request: Request, command_id: CommandID, context_version: Version,
         current: Password, replacement: Password, csrf_token: Csrf = None,
     ):
+        # Charge only valid sessions, across all devices. Commit before checking the
+        # password, then reauthorize under the normal account and session locks.
+        with app.state.transaction() as tx:
+            account_id = check_account_write(tx, request, csrf_token, lock=False).account_id
+            allowed = _count_attempts(tx, {("password", str(account_id)): 8})
         session = None
         try:
+            if not allowed:
+                raise HTTPException(429, "修改密码尝试过于频繁，请稍后再试")
             with app.state.transaction() as tx:
                 session = _profile_command(tx, request, csrf_token, command_id, "password")
                 if session:
                     change_password(tx, session.account_id, current, replacement)
         except HTTPException as exc:
-            if session and "text/html" in request.headers.get("accept", ""):
+            if (session or not allowed) and "text/html" in request.headers.get("accept", ""):
                 return account_form(request, exc)
             raise
         response = RedirectResponse("/?password_changed=1", 303)

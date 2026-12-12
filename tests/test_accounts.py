@@ -146,6 +146,33 @@ def test_wrong_current_password_allows_retry_without_echo(account_app):
     assert post(client, path, fields | {"current": PASSWORD, "replacement": REPLACEMENT}).status_code == 303
 
 
+def test_password_attempts_follow_the_authenticated_account_across_devices(case):
+    first = TestClient(case.app)
+    second = TestClient(case.app, client=("192.0.2.17", 50123))
+    assert case.login("chen", client=first).status_code == 303
+    assert case.login("chen", client=second).status_code == 303
+    assert case.login("lin").status_code == 303
+    path = "/account/password"
+
+    def form(client, current):
+        return hidden_fields(client.get("/account"), path) | {"current": current, "replacement": REPLACEMENT}
+
+    wrong = form(first, PASSWORD)
+    valid = form(second, case.passwords["chen"])
+    assert post(first, path, wrong | {"csrf_token": "invalid"}).status_code == 403
+    assert post(first, path, wrong | {"context_version": 999}).status_code == 409
+    for _ in range(8):
+        assert post(first, path, wrong | {"command_id": str(uuid4())}).status_code == 403
+    assert post(second, path, valid).status_code == 429
+    assert case.login("chen").status_code == 303
+    assert post(first, path, wrong).status_code == 429
+    owner = case.clients["lin"]
+    assert post(owner, path, form(owner, case.passwords["lin"])).status_code == 303
+    with case.app.state.transaction() as tx:
+        tx.execute("UPDATE credential_attempts SET expires_at = clock_timestamp()")
+    assert post(second, path, valid).status_code == 303
+
+
 def test_registration_disabled_blocks_existing_form(account_app, monkeypatch):
     client = TestClient(account_app)
     assert 'href="/register"' in client.get("/").text
@@ -254,6 +281,38 @@ def test_profile_update_does_not_change_roles_or_other_accounts(case):
                JOIN actors h ON h.id = m.actor_id WHERE a.login_key = 'chen'"""
         ).fetchone()
         assert row == {"role": "member", "display_name": "陈青"}
+
+
+def test_profile_syncs_across_organizations_preserving_removed_identity_and_roles(case):
+    from worklore.identity.accounts import add_member
+    from worklore.organizations.workspaces import create_org
+
+    assert case.login("chen").status_code == 303
+    client = case.clients["chen"]
+    with case.app.state.transaction() as tx:
+        account = tx.execute("SELECT id FROM accounts WHERE login_key = 'chen'").fetchone()["id"]
+        owner = tx.execute("SELECT id FROM accounts WHERE login_key = 'lin'").fetchone()["id"]
+        create_org(tx, account, "研究组", uuid4())
+        team = create_org(tx, owner, "设计组", uuid4())
+        former = add_member(tx, account, team, "member")
+        tx.execute("UPDATE org_memberships SET status = 'removed' WHERE id = %s", (former,))
+        add_member(tx, account, team, "admin")
+
+    path = "/account/profile"
+    fields = hidden_fields(client.get("/account"), path) | {"display_name": "陈青", "role": "owner"}
+    assert post(client, path, fields).status_code == 303
+    with case.app.state.transaction() as tx:
+        members = tx.execute(
+            """SELECT o.name, m.role, m.status, a.display_name FROM org_memberships m
+               JOIN organizations o ON o.id = m.org_id JOIN actors a ON a.id = m.actor_id
+               WHERE m.account_id = %s""", (account,),
+        ).fetchall()
+    assert {(m["name"], m["role"], m["status"], m["display_name"]) for m in members} == {
+        ("试点团队", "member", "active", "陈青"),
+        ("研究组", "owner", "active", "陈青"),
+        ("设计组", "member", "removed", "陈舟"),
+        ("设计组", "admin", "active", "陈青"),
+    }
 
 
 def test_revoke_only_my_other_sessions_and_replay(case):
