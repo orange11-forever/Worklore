@@ -2,6 +2,7 @@ import os
 from functools import partial
 from secrets import token_urlsafe
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Form, Header, Request
@@ -35,9 +36,14 @@ _VALID_THEMES = {"light", "dark", "system"}
 
 
 def _safe_next(path: str | None) -> str:
-    if path and path.startswith("/") and not path.startswith("//") and "\r" not in path and "\n" not in path:
-        return path
-    return "/inbox"
+    if not path or not path.startswith("/") or path.startswith("//"):
+        return "/inbox"
+    if "\\" in path or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return "/inbox"
+    parsed = urlsplit(path)
+    if parsed.scheme or parsed.netloc:
+        return "/inbox"
+    return path
 
 
 def create_app(*, dsn: str | None = None) -> FastAPI:

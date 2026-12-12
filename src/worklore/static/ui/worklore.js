@@ -4,6 +4,9 @@
   const VALID_THEMES = new Set(["light", "dark", "system"]);
   const CHANNEL_NAME = "worklore";
   const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
+  let tabStale = false;
+  let swapController = null;
+  let lastPathSearch = window.location.pathname + window.location.search;
 
   function announce(text) {
     const live = document.getElementById("wl-live");
@@ -14,7 +17,7 @@
     }, 20);
   }
 
-  /* ── 1. Partial swap (~90 lines) ─────────────────────────── */
+  /* ── 1. Partial swap ─────────────────────────────────────── */
   function focusRegion(target) {
     const heading = target.querySelector("h1, h2, [data-focus]") || target;
     if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
@@ -34,6 +37,10 @@
       window.history.replaceState({ wlSwapTarget: targetSelector }, "", window.location.href);
     }
 
+    if (swapController) swapController.abort();
+    const controller = new AbortController();
+    swapController = controller;
+
     const busyTimer = window.setTimeout(() => {
       target.setAttribute("aria-busy", "true");
       target.classList.add("wl-loading");
@@ -45,27 +52,40 @@
         body,
         headers: { "X-Worklore-Partial": "1" },
         credentials: "same-origin",
+        signal: controller.signal,
       });
       if (!res.ok) {
         window.location.assign(res.url || url);
         return false;
       }
       const html = await res.text();
+      const vary = (res.headers.get("vary") || "").toLowerCase();
+      const head = html.trimStart().toLowerCase();
+      if (!vary.includes("x-worklore-partial") || head.startsWith("<!doctype") || head.startsWith("<html")) {
+        window.location.assign(res.url || url);
+        return false;
+      }
+      if (swapController !== controller) return false;
       target.innerHTML = html;
       const finalUrl = res.url || url;
       if (push) {
         window.history.pushState({ wlSwapTarget: targetSelector }, "", finalUrl);
       }
+      lastPathSearch = window.location.pathname + window.location.search;
       const title = focusRegion(target);
       if (title) announce(title);
       return true;
-    } catch {
+    } catch (err) {
+      if (err && err.name === "AbortError") return false;
       window.location.assign(url);
       return false;
     } finally {
       window.clearTimeout(busyTimer);
-      target.removeAttribute("aria-busy");
-      target.classList.remove("wl-loading");
+      if (swapController === controller) {
+        swapController = null;
+        target.removeAttribute("aria-busy");
+        target.classList.remove("wl-loading");
+      }
     }
   }
 
@@ -80,18 +100,62 @@
   });
 
   window.addEventListener("popstate", (event) => {
+    const currentPathSearch = window.location.pathname + window.location.search;
+    if (currentPathSearch === lastPathSearch) return;
+    lastPathSearch = currentPathSearch;
     const selector = event.state && event.state.wlSwapTarget;
     if (selector && document.querySelector(selector)) {
       swap(window.location.href, selector, { push: false });
-    } else if (document.querySelector("[data-swap]")) {
+    } else if (event.state && event.state.wlSwapTarget) {
       window.location.reload();
     }
   });
 
-  /* ── 2. Theme switching ──────────────────────────────────── */
+  /* ── 2. Sidebar mobile drawer & desktop collapse ─────────── */
+  const root = document.documentElement;
+  const backdrop = document.querySelector("[data-sidebar-backdrop]");
+  const toggleBtn = document.querySelector("[data-sidebar-toggle]");
+  const collapseBtn = document.querySelector("[data-sidebar-collapse]");
+
+  function setDrawerOpen(open) {
+    if (open) {
+      root.dataset.sidebar = "open";
+    } else if (root.dataset.sidebar === "open") {
+      delete root.dataset.sidebar;
+    }
+    if (backdrop) backdrop.hidden = !open;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  try {
+    if (window.localStorage.getItem("wl:sidebar-collapsed") === "1") {
+      root.dataset.sidebar = "collapsed";
+      if (collapseBtn) collapseBtn.setAttribute("aria-expanded", "false");
+    }
+  } catch {}
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => setDrawerOpen(root.dataset.sidebar !== "open"));
+  }
+  if (backdrop) {
+    backdrop.addEventListener("click", () => setDrawerOpen(false));
+  }
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", () => {
+      const nextCollapsed = root.dataset.sidebar !== "collapsed";
+      if (nextCollapsed) root.dataset.sidebar = "collapsed";
+      else delete root.dataset.sidebar;
+      collapseBtn.setAttribute("aria-expanded", nextCollapsed ? "false" : "true");
+      try {
+        window.localStorage.setItem("wl:sidebar-collapsed", nextCollapsed ? "1" : "0");
+      } catch {}
+    });
+  }
+
+  /* ── 3. Theme switching ──────────────────────────────────── */
   function applyTheme(theme) {
     if (!VALID_THEMES.has(theme)) return;
-    document.documentElement.dataset.theme = theme;
+    root.dataset.theme = theme;
     document.cookie = `wl_theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
     document.querySelectorAll("form[data-theme-menu] button[name='theme']").forEach((btn) => {
       const active = btn.value === theme;
@@ -103,8 +167,9 @@
     announce("已切换主题");
   }
 
-  /* ── 3. Cross-tab organization staleness ─────────────────── */
+  /* ── 4. Cross-tab organization staleness ─────────────────── */
   function markTabStale(orgName) {
+    tabStale = true;
     const banner = document.querySelector("[data-stale-banner]");
     if (banner) {
       const text = banner.querySelector("[data-stale-text]");
@@ -122,13 +187,15 @@
 
   if (channel) {
     channel.addEventListener("message", (event) => {
-      if (event.data && event.data.type === "org-switched") {
-        markTabStale(event.data.orgName || "");
-      }
+      const data = event.data;
+      if (!data || data.type !== "org-switched") return;
+      const myOrgId = document.body.dataset.orgId || "";
+      if (!myOrgId || (data.orgId && data.orgId === myOrgId)) return;
+      markTabStale(data.orgName || "");
     });
   }
 
-  /* ── 4. Form handling: theme, org switch, swap, guard ────── */
+  /* ── 5. Form handling: theme, org switch, swap, guard ────── */
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
@@ -140,18 +207,24 @@
       return;
     }
 
-    if (form.matches("form[data-org-switch]") && channel) {
-      const orgId = submitter && "value" in submitter ? submitter.value : "";
-      const orgName = submitter && submitter.dataset ? submitter.dataset.orgName || "" : "";
-      channel.postMessage({ type: "org-switched", orgId, orgName });
-    }
-
     if (form.dataset.wlSubmitting === "1") {
       event.preventDefault();
       return;
     }
+
+    if (form.matches("form[data-org-switch]") && channel) {
+      const orgId = submitter && "value" in submitter ? submitter.value : "";
+      const orgName = submitter && submitter.dataset ? submitter.dataset.orgName || "" : "";
+      const myOrgId = document.body.dataset.orgId || "";
+      if (orgId && orgId !== myOrgId) {
+        channel.postMessage({ type: "org-switched", orgId, orgName });
+      }
+    }
+
     form.dataset.wlSubmitting = "1";
-    const submitButtons = Array.from(form.querySelectorAll("button[type='submit'], input[type='submit'], button:not([type])"));
+    const submitButtons = Array.from(
+      form.querySelectorAll("button[type='submit'], input[type='submit'], button:not([type])")
+    ).filter((btn) => !btn.disabled);
     window.setTimeout(() => {
       submitButtons.forEach((btn) => {
         btn.disabled = true;
@@ -176,13 +249,14 @@
       swap(url, form.dataset.swap, { method, body }).finally(() => {
         delete form.dataset.wlSubmitting;
         submitButtons.forEach((btn) => {
+          if (tabStale && btn.hasAttribute("data-write")) return;
           btn.disabled = false;
         });
       });
     }
   });
 
-  /* ── 5. Logout & copy buttons ────────────────────────────── */
+  /* ── 6. Logout & copy buttons ────────────────────────────── */
   document.addEventListener("click", async (event) => {
     const logoutBtn = event.target.closest("button[data-logout]");
     if (logoutBtn) {
@@ -215,7 +289,7 @@
     }
   });
 
-  /* ── 6. Quick Jump (Ctrl K) & global shortcuts ───────────── */
+  /* ── 7. Quick Jump (Ctrl K) & global shortcuts ───────────── */
   const jumpDialog = document.getElementById("wl-jump");
   const jumpInput = jumpDialog ? jumpDialog.querySelector("input[name='q']") : null;
   const jumpResults = jumpDialog ? jumpDialog.querySelector("[data-jump-results]") : null;
@@ -284,6 +358,7 @@
         event.preventDefault();
         jumpIndex = (jumpIndex + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
         options.forEach((opt, i) => opt.setAttribute("aria-selected", i === jumpIndex ? "true" : "false"));
+        options[jumpIndex]?.scrollIntoView({ block: "nearest" });
       } else if (event.key === "Enter") {
         event.preventDefault();
         options[jumpIndex]?.click();
@@ -321,6 +396,9 @@
         event.preventDefault();
         jumpDialog.close();
       }
+      if (root.dataset.sidebar === "open") {
+        setDrawerOpen(false);
+      }
       document.querySelectorAll("details.wl-menu[open]").forEach((d) => {
         d.open = false;
       });
@@ -335,7 +413,8 @@
     if (gPrefixAt && now - gPrefixAt < 800) {
       gPrefixAt = 0;
       const dest = { i: "/inbox", w: "/me/work", p: "/private" }[key];
-      if (dest) {
+      const navLink = dest ? document.querySelector(`.wl-sidebar a[href="${dest}"]`) : null;
+      if (navLink) {
         event.preventDefault();
         window.location.assign(dest);
       }
@@ -346,7 +425,7 @@
     }
   });
 
-  /* ── 7. Collapsible persistence & member picker filter ───── */
+  /* ── 8. Collapsible persistence & member picker filter ───── */
   document.querySelectorAll("details[data-collapsible][data-key]").forEach((el) => {
     const key = `wl:${el.dataset.key}`;
     try {

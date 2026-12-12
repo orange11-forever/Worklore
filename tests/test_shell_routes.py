@@ -104,3 +104,20 @@ def test_admin_posts_redirect_to_target_pages(case):
         expected_version=1,
     )
     assert agent_res.status_code == 303 and agent_res.headers["location"] == "/org/agents"
+
+
+def test_theme_fallback_rejects_backslash_and_control_char_redirects(case):
+    assert case.login("lin").status_code == 303
+    for raw in ("/\\evil.example", "/%09/evil.example", "/%00/evil.example"):
+        res = case.clients["lin"].get(f"/preferences/theme?theme=dark&next={raw}", follow_redirects=False)
+        assert res.status_code == 303 and res.headers["location"] == "/inbox", raw
+
+
+def test_theme_form_preserves_current_path_and_query(case):
+    assert case.login("lin").status_code == 303
+    priv = case.clients["lin"].get("/private?tab=drafts")
+    assert priv.status_code == 200
+    assert 'name="next" value="/private?tab=drafts"' in priv.text
+    agents = case.clients["lin"].get("/org/agents")
+    assert agents.status_code == 200
+    assert 'name="next" value="/org/agents"' in agents.text

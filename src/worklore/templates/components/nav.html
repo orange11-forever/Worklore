@@ -59,7 +59,7 @@
 </details>
 {%- endmacro %}
 
-{% macro account_menu(shell) -%}
+{% macro account_menu(shell, current_url=none) -%}
 {%- set me = {'display_name': shell.display_name, 'username': shell.username, 'kind': 'human', 'owner_name': none, 'departed': false} -%}
 <details class="wl-menu wl-account-menu">
   <summary class="wl-account-menu__summary" data-account-menu title="{{ shell.display_name }} (@{{ shell.username }})">
@@ -77,7 +77,7 @@
     </a>
     <div class="wl-menu__sep" role="separator"></div>
     <form class="wl-theme-form" method="get" action="/preferences/theme" data-theme-menu>
-      <input type="hidden" name="next" value="{{ request.url.path if request is defined and request else ('/inbox' if shell.org else '/') }}">
+      <input type="hidden" name="next" value="{{ current_url or ('/inbox' if shell.org else '/') }}">
       <span class="wl-menu__heading">外观主题</span>
       <div class="wl-theme-choices">
         <button type="submit" class="wl-theme-btn{% if shell.theme == 'light' %} is-active{% endif %}" name="theme" value="light"{% if shell.theme == 'light' %} aria-pressed="true"{% endif %}>
@@ -103,7 +103,7 @@
 </details>
 {%- endmacro %}
 
-{% macro sidebar(shell, org_switch_action='/session/organization') -%}
+{% macro sidebar(shell, org_switch_action='/session/organization', current_url=none) -%}
 <nav class="wl-sidebar" aria-label="主导航">
   <div class="wl-sidebar__top">
     <div class="wl-sidebar__brand-row">
@@ -229,7 +229,7 @@
   {%- endif %}
 
   <div class="wl-sidebar__footer">
-    {{ account_menu(shell) }}
+    {{ account_menu(shell, current_url=current_url) }}
   </div>
 </nav>
 {%- endmacro %}
