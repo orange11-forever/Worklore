@@ -17,9 +17,19 @@ def main() -> None:
         "migrations/001_z_admin_scope.sql",
         "migrations/002_sharing.sql",
         "migrations/002_z_membership_identity.sql",
+        "migrations/003_accounts.sql",
+        "migrations/004_credentials.sql",
+        "migrations/005_workspace_context.sql",
+        "migrations/006_invitations.sql",
         "templates/private.html",
         "templates/inbox.html",
         "templates/login.html",
+        "templates/register.html",
+        "templates/profile.html",
+        "templates/organizations.html",
+        "templates/invite.html",
+        "templates/join.html",
+        "templates/request_error.html",
     )
     for relative in required:
         if not (PACKAGE / relative).is_file():

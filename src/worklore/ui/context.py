@@ -1,3 +1,5 @@
+from collections import Counter
+from hashlib import sha256
 from uuid import UUID
 
 from fastapi import Request
@@ -16,15 +18,21 @@ def build_shell(
     project_id: UUID | None = None,
 ) -> Shell:
     actor = session.actor
-    identity_row = tx.execute(
-        """
-        SELECT o.id AS org_id, o.name AS org_name, a.slug AS username
-        FROM actors AS a
-        JOIN organizations AS o ON o.id = a.org_id
-        WHERE a.id = %s AND a.org_id = %s
-        """,
-        (actor.id, actor.org_id),
-    ).fetchone()
+    memberships = tx.execute(
+        """SELECT o.id, o.name, m.role FROM org_memberships AS m
+           JOIN organizations AS o ON o.id = m.org_id
+           JOIN actors AS a ON a.id = m.actor_id AND a.org_id = m.org_id
+           WHERE m.account_id = %s AND m.status = 'active' AND a.enabled
+           ORDER BY o.name, o.id""",
+        (session.account_id,),
+    ).fetchall()
+    names = Counter(row["name"] for row in memberships)
+    orgs = tuple(
+        OrgOption(id=str(row["id"]), name=row["name"], role=row["role"], status="active", pending=False,
+                  disambiguate=names[row["name"]] > 1)
+        for row in memberships
+    )
+    org = next((item for item in orgs if actor and item.id == str(actor.org_id)), None)
     project_rows = tx.execute(
         """
         SELECT p.id, p.name, m.role
@@ -34,24 +42,16 @@ def build_shell(
         ORDER BY p.name, p.id
         """,
         (actor.id, actor.org_id),
-    ).fetchall()
-
-    org = OrgOption(
-        id=str(identity_row["org_id"]),
-        name=identity_row["org_name"],
-        role="admin" if session.is_admin else "member",
-        status="active",
-        pending=False,
-    )
+    ).fetchall() if org else []
     projects = tuple(
         NavProject(id=str(row["id"]), name=row["name"], sections=("overview",))
         for row in project_rows
     )
-    entries = (
-        frozenset({"inbox", "private", "org.agents"})
-        if session.is_admin
-        else frozenset({"inbox", "private"})
-    )
+    entries = {"account", "org.create", "org.join"}
+    if org:
+        entries.update(("inbox", "private"))
+        if session.is_admin:
+            entries.update(("org.agents", "org.invitations"))
     project_roles: tuple[str, ...] = ()
     if project_id is not None:
         for row in project_rows:
@@ -61,17 +61,18 @@ def build_shell(
 
     return Shell(
         display_name=session.display_name,
-        username=identity_row["username"],
-        actor_id=str(actor.id),
+        username=session.login,
+        actor_id=str(actor.id) if org else None,
         csrf_token=session.csrf_token,
         theme=theme_preference(request),
         org=org,
-        orgs=(org,),
+        orgs=orgs,
         inbox_count=0,
         projects=projects,
-        entries=entries,
+        entries=frozenset(entries),
         current=current,
         project_roles=project_roles,
         demo=False,
-        context_version=None,
+        context_version=session.context_version,
+        context_scope=sha256(b"tabs:" + session.session_id).hexdigest()[:24],
     )

@@ -147,4 +147,6 @@ def check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool 
     session = check_account_write(tx, request, csrf_token, lock=lock)
     if session.actor is None:
         raise HTTPException(403, "请先选择有效的组织")
+    if getattr(request.state, "context_version", None) is None:
+        raise HTTPException(422, "缺少组织版本，请刷新后重试")
     return session

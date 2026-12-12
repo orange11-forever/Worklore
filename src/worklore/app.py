@@ -5,25 +5,36 @@ from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Form, Header, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.identity.admin import apply_admin_command
+from worklore.identity.profile import (
+    allow_attempt,
+    register_account_routes,
+    registration_enabled,
+)
 from worklore.identity.session import (
     LOGIN_AGE,
     LOGIN_COOKIE,
     SESSION_AGE,
     SESSION_COOKIE,
+    check_account_write,
     close_session,
+    find_account_session,
     find_session,
     matches_csrf,
     open_session,
 )
 from worklore.identity.session import check_write as _check_write
+from worklore.organizations.invitations import register_invitation_routes
+from worklore.organizations.workspaces import register_workspace_routes
 from worklore.ui.context import build_shell
 from worklore.ui.dev import register_dev_ui
 from worklore.ui.render import render
@@ -32,6 +43,21 @@ from worklore.ui.shell import THEME_COOKIE, theme_preference
 
 ROLE_LABELS = {"owner": "项目负责人", "technical": "技术决策与验收"}
 _VALID_THEMES = {"light", "dark", "system"}
+
+
+async def _read_context(request: Request) -> None:
+    # FastAPI caches the parsed form on the route's request. Authorization and
+    # the version comparison happen together under the database session lock.
+    if request.method == "POST":
+        value = (await request.form()).get("context_version")
+    elif request.method == "DELETE":
+        value = request.headers.get("X-Context-Version")
+    else:
+        return
+    if value is not None and (not isinstance(value, str) or not value.isascii()
+                              or not value.isdecimal() or len(value) > 19):
+        raise HTTPException(422, "组织版本无效，请刷新后重试")
+    request.state.context_version = int(value) if value is not None else None
 
 
 def _safe_next(path: str | None) -> str:
@@ -46,7 +72,8 @@ def _safe_next(path: str | None) -> str:
 
 
 def create_app(*, dsn: str | None = None) -> FastAPI:
-    app = FastAPI(title="Worklore", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Worklore", docs_url=None, redoc_url=None, openapi_url=None,
+                  dependencies=[Depends(_read_context)])
     app.state.transaction = partial(transaction, dsn or database_url())
     secure_cookies = os.getenv("WORKLORE_SECURE_COOKIES", "false").lower() == "true"
     cookie_options = {"httponly": True, "secure": secure_cookies, "samesite": "lax", "path": "/"}
@@ -56,12 +83,33 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     app.mount("/brand", StaticFiles(directory=brand if brand.is_dir() else ROOT / "docs" / "brand"))
     app.middleware("http")(security_headers)
 
+    @app.exception_handler(HTTPException)
+    async def rejected(request: Request, exc: HTTPException):
+        if "text/html" in request.headers.get("accept", "") and exc.status_code in (401, 403, 404, 409, 422, 429):
+            return templates.TemplateResponse(
+                request, "request_error.html",
+                {"message": exc.detail, "theme": theme_preference(request)},
+                status_code=exc.status_code, headers=exc.headers,
+            )
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        # Validation errors can contain original passwords, invite codes or private notes.
+        message = "请检查填写的内容，刷新页面后重试。"
+        if "text/html" in request.headers.get("accept", ""):
+            return await rejected(request, HTTPException(422, message))
+        return JSONResponse({"detail": message}, status_code=422)
+
     def login_page(request: Request, error: str = "", status: int = 401):
         token = token_urlsafe(32)
         response = templates.TemplateResponse(
             request,
             "login.html",
-            {"csrf_token": token, "error": error, "theme": theme_preference(request)},
+            {"csrf_token": token, "error": error, "theme": theme_preference(request),
+             "registration_enabled": registration_enabled(),
+             "registered": request.query_params.get("registered") == "1",
+             "password_changed": request.query_params.get("password_changed") == "1"},
             status_code=status,
         )
         response.set_cookie(LOGIN_COOKIE, token, max_age=LOGIN_AGE, **cookie_options)
@@ -70,15 +118,15 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     @app.get("/")
     def home(request: Request):
         with app.state.transaction() as tx:
-            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            session = find_account_session(tx, request.cookies.get(SESSION_COOKIE))
         if session is None:
             return login_page(request)
-        return RedirectResponse("/inbox", 303)
+        return RedirectResponse("/inbox" if session.actor else "/organizations", 303)
 
     @app.get("/inbox")
     def inbox_page(request: Request):
         with app.state.transaction() as tx:
-            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
             if session is None:
                 return RedirectResponse("/", 303)
             shell = build_shell(tx, request, session, current="inbox")
@@ -87,7 +135,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     @app.get("/projects/{project_id}")
     def project_page(request: Request, project_id: UUID):
         with app.state.transaction() as tx:
-            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
             if session is None:
                 return RedirectResponse("/", 303)
             actor = session.actor
@@ -120,7 +168,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     @app.get("/org/agents")
     def org_agents_page(request: Request):
         with app.state.transaction() as tx:
-            session = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
             if session is None:
                 return RedirectResponse("/", 303)
             if not session.is_admin:
@@ -163,6 +211,9 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
         if not matches_csrf(request.cookies.get(LOGIN_COOKIE), csrf_token):
             return login_page(request, "页面会话已失效，请重试", 403)
         with app.state.transaction() as tx:
+            if not allow_attempt(tx, request, username, "login"):
+                return login_page(request, "登录尝试过于频繁，请稍后再试", 429)
+        with app.state.transaction() as tx:
             token = open_session(tx, username.strip(), password, request.cookies.get(SESSION_COOKIE))
         if token is None:
             return login_page(request, "账号或密码不正确")
@@ -174,7 +225,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     @app.delete("/session", status_code=204)
     def logout(request: Request, x_csrf_token: Annotated[str | None, Header()] = None):
         with app.state.transaction() as tx:
-            _check_write(tx, request, x_csrf_token)
+            check_account_write(tx, request, x_csrf_token)
             close_session(tx, request.cookies.get(SESSION_COOKIE))
         response = Response(status_code=204)
         response.delete_cookie(SESSION_COOKIE, **cookie_options)
@@ -213,6 +264,9 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
             )
         return RedirectResponse("/org/agents", 303)
 
+    register_account_routes(app, templates, cookie_options)
+    register_workspace_routes(app, templates)
+    register_invitation_routes(app, templates)
     register_sharing(app, templates)
     if os.getenv("WORKLORE_DEV_UI", "false").lower() == "true":
         register_dev_ui(app, templates)

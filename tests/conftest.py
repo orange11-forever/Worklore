@@ -63,7 +63,11 @@ class IdentityCase:
         return tuple(self.home(username).status_code for username in usernames)
 
     def post(self, username, path, **fields):
-        form = {"csrf_token": self.csrf(self.home(username))} | fields
+        home = self.home(username)
+        form = {
+            "csrf_token": self.csrf(home),
+            "context_version": home.text.split('data-context-version="', 1)[1].split('"', 1)[0],
+        } | fields
         return self.clients[username].post(path, data=form, follow_redirects=False)
 
     @staticmethod
