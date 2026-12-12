@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "components/nav.html" import ORG_ROLES %}
+{% from "components/forms.html" import account_fields %}
+
+{% block title %}我的组织 · Worklore{% endblock %}
+{% block breadcrumbs %}<span class="wl-breadcrumbs__cur">我的组织</span>{% endblock %}
+{% block main %}
+<div class="wl-onboarding">
+  <header class="wl-page__head">
+    <h1>{{ '选择组织' if shell.orgs else '创建或加入组织' }}</h1>
+    <p class="wl-muted">{% if shell.orgs %}切换组织只影响当前浏览器。每个组织有独立的项目和私人空间。{% else %}创建团队后，你可以邀请同事。已有团队的邀请可直接用来加入。{% endif %}</p>
+  </header>
+  {% if shell.orgs %}
+  <form class="wl-panel wl-team-list" method="post" action="/session/organization" data-org-switch>
+    <input type="hidden" name="csrf_token" value="{{ shell.csrf_token }}">
+    <input type="hidden" name="context_version" value="{{ shell.context_version }}">
+    {% for org in shell.orgs %}
+    <button class="wl-team" name="org_id" value="{{ org.id }}" type="submit" data-org-name="{{ org.name }}" data-write>
+      <span class="wl-team__mark" aria-hidden="true">{{ org.name[0] }}</span>
+      <span class="wl-team__name">{{ org.name }}{% if org.disambiguate %} <span class="wl-muted">· {{ org.id[:8] }}</span>{% endif %}</span>
+      <span class="wl-muted">{{ ORG_ROLES[org.role] }}</span>
+      {% if shell.org and shell.org.id == org.id %}<span class="wl-team__current">当前</span>{% else %}<svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#chevron-right"></use></svg>{% endif %}
+    </button>
+    {% endfor %}
+  </form>
+  {% endif %}
+  <section class="wl-panel">
+    <h2>创建组织</h2>
+    <form class="wl-form" action="/organizations" method="post">
+      {{ account_fields(shell, uuid4()) }}
+      <div class="wl-field">
+        <label for="org-name">组织名称</label>
+        <input class="wl-input" id="org-name" name="name" placeholder="例如，产品研发组" required maxlength="120" autocomplete="organization">
+      </div>
+      <button type="submit" class="wl-btn wl-btn--primary" data-write>创建并进入</button>
+    </form>
+  </section>
+  <section class="wl-panel wl-join-panel">
+    <div class="wl-page__head">
+      <h2>加入已有组织</h2>
+      <p class="wl-muted">向组织所有者或管理员索取一次性邀请码。</p>
+    </div>
+    <a class="wl-btn wl-btn--secondary" href="/invitations/accept">输入邀请码</a>
+  </section>
+</div>
+{% endblock %}

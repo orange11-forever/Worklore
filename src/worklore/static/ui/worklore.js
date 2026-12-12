@@ -2,7 +2,9 @@
   "use strict";
 
   const VALID_THEMES = new Set(["light", "dark", "system"]);
-  const CHANNEL_NAME = "worklore";
+  const scope = document.body.dataset.contextScope;
+  const version = Number(document.body.dataset.contextVersion);
+  const CHANNEL_NAME = scope ? `worklore:${scope}` : "worklore";
   const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
   let tabStale = false;
   let swapController = null;
@@ -192,14 +194,24 @@
       }
       banner.hidden = false;
     }
-    document.querySelectorAll("[data-write]").forEach((el) => {
+    document.querySelectorAll("[data-write], form[data-org-switch] button").forEach((el) => {
       el.disabled = true;
       el.setAttribute("aria-disabled", "true");
     });
     announce("组织已切换，当前页面已过期");
   }
 
-  if (channel) {
+  if (channel && scope) {
+    // Only a server-rendered page can confirm a switch. This also covers
+    // creating/joining an organization and returning to the original one.
+    const report = (probe) => channel.postMessage({ type: "context", version, probe });
+    channel.addEventListener("message", ({ data }) => {
+      if (data?.type !== "context") return;
+      if (data.version > version && !tabStale) markTabStale();
+      if (data.probe && data.version < version) report(false);
+    });
+    window.addEventListener("pageshow", () => report(true));
+  } else if (channel) {
     channel.addEventListener("message", (event) => {
       const data = event.data;
       if (!data || data.type !== "org-switched") return;
@@ -221,12 +233,12 @@
       return;
     }
 
-    if (form.dataset.wlSubmitting === "1") {
+    if (form.dataset.wlSubmitting === "1" || (tabStale && form.method === "post")) {
       event.preventDefault();
       return;
     }
 
-    if (form.matches("form[data-org-switch]") && channel) {
+    if (!scope && form.matches("form[data-org-switch]") && channel) {
       const orgId = submitter && "value" in submitter ? submitter.value : "";
       const orgName = submitter && submitter.dataset ? submitter.dataset.orgName || "" : "";
       const myOrgId = document.body.dataset.orgId || "";
@@ -271,6 +283,17 @@
   });
 
   /* ── 6. Logout & copy buttons ────────────────────────────── */
+  const issuedInvite = document.getElementById("invite-token");
+  if (issuedInvite) {
+    window.addEventListener("pagehide", () => {
+      issuedInvite.value = "";
+      issuedInvite.removeAttribute("value");
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.location.replace("/invitations");
+    });
+  }
+
   document.addEventListener("click", async (event) => {
     const logoutBtn = event.target.closest("button[data-logout]");
     if (logoutBtn) {
@@ -281,7 +304,7 @@
       try {
         const res = await fetch("/session", {
           method: "DELETE",
-          headers: { "X-CSRF-Token": token },
+          headers: { "X-CSRF-Token": token, "X-Context-Version": String(version) },
           credentials: "same-origin",
         });
         if (res.status !== 204 && res.status !== 401) throw new Error("Logout failed");
@@ -297,6 +320,21 @@
       return;
     }
 
+    const targetBtn = event.target.closest("button[data-copy-target]");
+    if (targetBtn) {
+      const input = document.getElementById(targetBtn.dataset.copyTarget);
+      if (!(input instanceof HTMLInputElement)) return;
+      try {
+        await navigator.clipboard.writeText(input.value);
+        targetBtn.textContent = "已复制";
+        announce("已复制");
+      } catch {
+        input.select();
+        targetBtn.textContent = "请手动复制";
+        announce("已选中，请手动复制");
+      }
+      return;
+    }
     const copyBtn = event.target.closest("button[data-copy]");
     if (copyBtn && navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(copyBtn.dataset.copy || "").then(() => announce("已复制")).catch(() => {});

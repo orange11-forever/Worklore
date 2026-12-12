@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "components/data.html" import kv_list %}
-{% from "components/forms.html" import command_fields %}
+{% from "components/forms.html" import account_fields %}
 
 {% block title %}{{ project.name }} · Worklore{% endblock %}
 
@@ -27,7 +27,7 @@
   <section class="wl-panel" aria-labelledby="project-settings-title">
     <h2 id="project-settings-title">项目设置</h2>
     <form class="wl-form wl-form--inline" action="/projects/{{ project.id }}/limits" method="post">
-      {{ command_fields(shell.csrf_token, project.version, uuid4()) }}
+      {{ account_fields(shell, uuid4(), project.version) }}
       <label for="limit-{{ project.id }}">每项任务的工具调用上限</label>
       <input id="limit-{{ project.id }}" class="wl-input wl-input--narrow" name="tool_call_limit" type="number" min="0" max="20"
              value="{{ project.tool_call_limit }}" required>

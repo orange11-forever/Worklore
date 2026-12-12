@@ -19,6 +19,7 @@ class OrgOption:
     role: Literal["owner", "admin", "member"]
     status: Literal["active", "suspended", "removed"]
     pending: bool
+    disambiguate: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Shell:
     project_roles: tuple[str, ...] = ()
     demo: bool = False
     context_version: int | None = None
+    context_scope: str = ""
 
 
 def theme_preference(request: Request) -> Theme:

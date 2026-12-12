@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/ui/worklore.css">
   <script src="/static/ui/worklore.js" defer></script>
 </head>
-<body data-actor-id="{{ shell.actor_id or '' }}" data-org-id="{{ shell.org.id if shell.org else '' }}" data-context-version="{{ shell.context_version if shell.context_version is not none else '' }}">
+<body data-actor-id="{{ shell.actor_id or '' }}" data-org-id="{{ shell.org.id if shell.org else '' }}" data-context-version="{{ shell.context_version if shell.context_version is not none else '' }}" data-context-scope="{{ shell.context_scope }}">
   <div id="wl-live" class="wl-sr-only" aria-live="polite"></div>
 
   <div class="wl-app">
