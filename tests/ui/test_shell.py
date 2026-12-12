@@ -188,6 +188,71 @@ def test_partial_render_multiline_comments_imports_and_inherited_blocks():
     assert "wl-chip--warn" in standalone_res.body.decode() and "已暂停" in standalone_res.body.decode()
 
 
+def test_partial_render_standalone_does_not_double_execute_or_run_other_blocks():
+    import jinja2
+    from fastapi.templating import Jinja2Templates
+    from worklore.db import PACKAGE
+
+    loader = jinja2.ChoiceLoader(
+        [
+            jinja2.DictLoader(
+                {
+                    "_standalone_counter.html": (
+                        '{% from "components/status.html" import status_chip %}\n'
+                        "{% block main %}"
+                        '{{ counter() }}|{% for n in items %}[{{ n }}]{% endfor %}|{{ status_chip("ok", "通过") }}'
+                        "{% endblock %}\n"
+                    ),
+                    "_standalone_earlier_block.html": (
+                        "{% block header %}{{ unrequested() }}{% endblock %}\n"
+                        "{% block main %}only-main{% endblock %}\n"
+                    ),
+                    "_standalone_wrapped.html": (
+                        '<div class="standalone-wrapper">\n'
+                        '{% from "components/status.html" import status_chip %}\n'
+                        '{% set heading = "独立片段" %}\n'
+                        '{% block main %}{{ heading }}|{{ status_chip("ok", "通过") }}{% endblock %}\n'
+                        "</div>\n"
+                    ),
+                }
+            ),
+            jinja2.FileSystemLoader(PACKAGE / "templates"),
+        ]
+    )
+    templates = Jinja2Templates(env=jinja2.Environment(loader=loader, autoescape=True))
+    req = fake_request(headers={"X-Worklore-Partial": "1"})
+
+    calls = 0
+
+    def counter() -> str:
+        nonlocal calls
+        calls += 1
+        return f"call#{calls}"
+
+    res_a = render(
+        req,
+        templates,
+        "_standalone_counter.html",
+        {"counter": counter, "items": iter([1, 2, 3])},
+        block="main",
+    )
+    body_a = res_a.body.decode()
+    assert calls == 1
+    assert "call#1|[1][2][3]|" in body_a
+    assert "wl-chip--ok" in body_a
+
+    def unrequested() -> str:
+        raise AssertionError("unrequested earlier block was evaluated during partial render")
+
+    res_b = render(req, templates, "_standalone_earlier_block.html", {"unrequested": unrequested}, block="main")
+    assert res_b.body.decode() == "only-main"
+
+    res_c = render(req, templates, "_standalone_wrapped.html", {}, block="main")
+    body_c = res_c.body.decode()
+    assert "独立片段|" in body_c and "wl-chip--ok" in body_c
+    assert "standalone-wrapper" not in body_c
+
+
 def _parse_css_rules_for_width(css_text: str, width: int) -> list[tuple[list[str], dict[str, str]]]:
     clean = re.sub(r"/\*.*?\*/", "", css_text, flags=re.S)
 
@@ -239,6 +304,55 @@ def _parse_css_rules_for_width(css_text: str, width: int) -> list[tuple[list[str
     return active
 
 
+def _cascade_prop(
+    rules: list[tuple[list[str], dict[str, str]]],
+    chain: list[set[str]],
+    prop: str,
+) -> str | None:
+    atom_re = re.compile(r"\[[^\]]+\]|#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|[a-zA-Z0-9_-]+|\*")
+
+    def _compound_matches(compound: str, node: set[str]) -> bool:
+        atoms = atom_re.findall(compound)
+        if not atoms:
+            return False
+        return all(a == "*" or a in node for a in atoms)
+
+    def _selector_matches(sel: str) -> tuple[int, int, int] | None:
+        if "::" in sel or ":hover" in sel or ":disabled" in sel or ":focus" in sel or ":not(" in sel:
+            return None
+        if "+" in sel or ">" in sel or "~" in sel:
+            return None
+        parts = sel.split()
+        if not parts or not _compound_matches(parts[-1], chain[-1]):
+            return None
+        idx = len(chain) - 2
+        for part in reversed(parts[:-1]):
+            while idx >= 0 and not _compound_matches(part, chain[idx]):
+                idx -= 1
+            if idx < 0:
+                return None
+            idx -= 1
+        ids = len(re.findall(r"#[a-zA-Z0-9_-]+", sel))
+        cls_attrs = len(re.findall(r"\.[a-zA-Z0-9_-]+|\[[^\]]+\]", sel))
+        no_attrs = re.sub(r"\[[^\]]+\]", "", sel)
+        tags = len(re.findall(r"(?<![.#a-zA-Z0-9_-])[a-zA-Z][a-zA-Z0-9_-]*", no_attrs))
+        return (ids, cls_attrs, tags)
+
+    best_key: tuple[tuple[int, int, int], int] | None = None
+    best_val: str | None = None
+    for order, (sels, decls) in enumerate(rules):
+        if prop not in decls:
+            continue
+        matched_specs = [sp for s in sels if (sp := _selector_matches(s)) is not None]
+        if not matched_specs:
+            continue
+        key = (max(matched_specs), order)
+        if best_key is None or key >= best_key:
+            best_key = key
+            best_val = decls[prop]
+    return best_val
+
+
 def test_responsive_sidebar_drawer_and_collapsed_menus():
     from worklore.db import PACKAGE
 
@@ -262,49 +376,89 @@ def test_responsive_sidebar_drawer_and_collapsed_menus():
     assert panel_decls.get("right") == "auto"
     assert "208px" in panel_decls.get("min-width", "") or "208px" in panel_decls.get("width", "")
 
-    # 2. Mobile drawer (<= 640px, e.g. 390px): 960px & [data-sidebar="collapsed"] hiding rules
-    #    must NOT hide drawer labels/projects or shrink .wl-sidebar to 56px.
-    mobile_rules = _parse_css_rules_for_width(css_text, 390)
-    drawer_targets = (
-        ".wl-org-switcher__name",
-        ".wl-nav-item__label",
-        ".wl-nav-project",
-        ".wl-nav-empty",
-        ".wl-account-menu__text",
-    )
-    for target in drawer_targets:
-        hidden_hits = [
-            sels
-            for sels, d in mobile_rules
-            if d.get("display") == "none"
-            and any(s == target or s.endswith(" " + target) for s in sels)
-        ]
-        assert not hidden_hits, f"{target} is hidden at 390px by {hidden_hits}"
+    def _chains(root_attrs: set[str]) -> dict[str, list[set[str]]]:
+        base = [{"html"} | root_attrs, {"div", ".wl-app"}, {"nav", ".wl-sidebar"}]
+        top = [*base, {"div", ".wl-sidebar__top"}]
+        brand = [*top, {"div", ".wl-sidebar__brand-row"}]
+        switcher = [*brand, {"details", ".wl-menu", ".wl-org-switcher"}]
+        sw_sum = [*switcher, {"summary", ".wl-org-switcher__summary"}]
+        jump = [*top, {"button", ".wl-jump-btn"}]
+        body = [*base, {"div", ".wl-sidebar__body"}]
+        group = [*body, {"div", ".wl-nav-group"}]
+        item = [*group, {"a", ".wl-nav-item"}]
+        footer = [*base, {"div", ".wl-sidebar__footer"}]
+        acct = [*footer, {"details", ".wl-menu", ".wl-account-menu"}]
+        acct_sum = [*acct, {"summary", ".wl-account-menu__summary"}]
+        return {
+            "sidebar": base,
+            "top": top,
+            "footer": footer,
+            "brand_row": brand,
+            "org_switcher": switcher,
+            "org_summary": sw_sum,
+            "org_name": [*sw_sum, {"span", ".wl-org-switcher__name", ".wl-truncate"}],
+            "org_role": [*sw_sum, {"span", ".wl-org-switcher__role"}],
+            "jump_btn": jump,
+            "jump_label": [*jump, {"span", ".wl-jump-btn__label"}],
+            "jump_kbd": [*jump, {"kbd", ".wl-kbd"}],
+            "nav_group": group,
+            "nav_group_head": [*group, {"div", ".wl-nav-group__head"}],
+            "nav_item": item,
+            "nav_item_label": [*item, {"span", ".wl-nav-item__label", ".wl-truncate"}],
+            "inbox_badge": [*item, {"span", ".wl-inbox-badge"}],
+            "nav_project": [*group, {"details", ".wl-nav-project"}],
+            "nav_empty": [*group, {"p", ".wl-nav-empty"}],
+            "acct_summary": acct_sum,
+            "acct_text": [*acct_sum, {"span", ".wl-account-menu__text"}],
+            "acct_gear": [*acct_sum, {"svg", ".wl-icon", ".wl-account-menu__gear"}],
+        }
 
-    mobile_sidebar_widths = [
-        d["width"]
-        for sels, d in mobile_rules
-        if "width" in d and any(s.endswith(".wl-sidebar") or s == ".wl-sidebar" for s in sels)
-    ]
-    assert mobile_sidebar_widths[-1] == "232px"
-    assert "56px" not in mobile_sidebar_widths
+    # 2. Mobile drawer (<= 640px, e.g. 390px): 960px & [data-sidebar="collapsed"] rules must NOT
+    #    hide drawer labels/projects/gear or shrink .wl-sidebar to 56px.
+    mobile_rules = _parse_css_rules_for_width(css_text, 390)
+    mobile_dom = _chains({'[data-sidebar="open"]', '[data-sidebar="collapsed"]'})
+    assert _cascade_prop(mobile_rules, mobile_dom["sidebar"], "width") == "232px"
+    assert _cascade_prop(mobile_rules, mobile_dom["acct_text"], "display") == "flex"
+    assert _cascade_prop(mobile_rules, mobile_dom["acct_gear"], "display") == "inline-block"
+    assert _cascade_prop(mobile_rules, mobile_dom["nav_group_head"], "display") == "flex"
+    for key in ("org_name", "org_role", "jump_label", "nav_item_label", "nav_project", "nav_empty"):
+        assert _cascade_prop(mobile_rules, mobile_dom[key], "display") != "none", key
 
     # 3. Tablet icon-bar (641px-960px, e.g. 800px) & desktop [data-sidebar="collapsed"]:
-    #    sidebar is 56px and .wl-sidebar__brand-row stacks vertically so org switcher stays inside 56px.
+    #    final cascaded values (after Section 4 component rules!) must hide text/gear/headers and
+    #    apply compact 56px spacing so nothing overflows out of the 56px sidebar.
     tablet_rules = _parse_css_rules_for_width(css_text, 800)
-    tablet_sidebar_widths = [d["width"] for sels, d in tablet_rules if ".wl-sidebar" in sels and "width" in d]
-    assert tablet_sidebar_widths[-1] == "56px"
-    tablet_brand_dirs = [
-        d.get("flex-direction") for sels, d in tablet_rules if ".wl-sidebar__brand-row" in sels
-    ]
-    assert "column" in tablet_brand_dirs
-
-    collapsed_brand_dirs = [
-        d.get("flex-direction")
-        for sels, d in desktop_rules
-        if '[data-sidebar="collapsed"] .wl-sidebar__brand-row' in sels
-    ]
-    assert "column" in collapsed_brand_dirs
+    for label, rules, dom in (
+        ("tablet-800", tablet_rules, _chains(set())),
+        ("desktop-collapsed", desktop_rules, _chains({'[data-sidebar="collapsed"]'})),
+    ):
+        assert _cascade_prop(rules, dom["sidebar"], "width") == "56px", label
+        assert _cascade_prop(rules, dom["brand_row"], "flex-direction") == "column", label
+        assert _cascade_prop(rules, dom["top"], "padding") == "var(--space-2)", label
+        assert _cascade_prop(rules, dom["footer"], "padding") == "var(--space-2)", label
+        assert _cascade_prop(rules, dom["nav_group"], "padding") == "var(--space-2)", label
+        assert _cascade_prop(rules, dom["org_summary"], "padding") == "0", label
+        assert _cascade_prop(rules, dom["jump_btn"], "padding") == "0", label
+        assert _cascade_prop(rules, dom["nav_item"], "padding") == "0", label
+        assert _cascade_prop(rules, dom["inbox_badge"], "position") == "absolute", label
+        assert _cascade_prop(rules, dom["inbox_badge"], "min-width") == "16px", label
+        assert _cascade_prop(rules, dom["inbox_badge"], "height") == "16px", label
+        assert _cascade_prop(rules, dom["inbox_badge"], "padding") == "0 var(--space-1)", label
+        assert _cascade_prop(rules, dom["acct_summary"], "padding") == "var(--space-1) 0", label
+        assert _cascade_prop(rules, dom["acct_summary"], "justify-content") == "center", label
+        for hidden_key in (
+            "org_name",
+            "org_role",
+            "jump_label",
+            "jump_kbd",
+            "nav_group_head",
+            "nav_item_label",
+            "nav_project",
+            "nav_empty",
+            "acct_text",
+            "acct_gear",
+        ):
+            assert _cascade_prop(rules, dom[hidden_key], "display") == "none", (label, hidden_key)
 
 
 def test_security_headers_middleware():
