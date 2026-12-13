@@ -503,5 +503,65 @@
     });
   });
 
+  const decision = document.querySelector("[data-review-check]");
+  if (decision) {
+    const form = decision.querySelector("[data-review-approve]");
+    const button = form.querySelector("button[value=approve]");
+    const checks = Array.from(form.querySelectorAll("input[type=checkbox]"));
+    const dialog = decision.querySelector("[data-approval-dialog]");
+    const narrow = window.matchMedia("(max-width: 639px)");
+    let expired = false;
+    let confirmed = false;
+    const update = () => {
+      const left = checks.filter(item => !item.checked).length;
+      button.textContent = left ? "批准（还剩 " + left + " 项）" : "批准";
+      button.disabled = left > 0 || expired || tabStale || narrow.matches;
+      if (button.disabled && dialog.open) dialog.close();
+    };
+    const validate = async () => {
+      if (expired || tabStale || document.hidden) return;
+      try {
+        const result = await fetch(decision.dataset.reviewCheck, {cache:"no-store"});
+        if (result.ok && (await result.json()).fingerprint === form.elements.fingerprint.value) return;
+      } catch {
+        decision.querySelector("[data-review-warning]").textContent = "无法核对当前授权，请刷新后重试。";
+      }
+      expired = true;
+      decision.querySelector("[data-review-warning]").hidden = false;
+      decision.querySelectorAll("button, input, textarea").forEach(item => { item.disabled = true; });
+      update();
+    };
+    checks.forEach(item => item.addEventListener("change", () => {
+      update();
+      const evidence = document.getElementById(item.value);
+      if (item.checked && evidence && !evidence.dataset.seen) {
+        evidence.dataset.seen = "true";
+        evidence.scrollIntoView({block:"start"});
+      }
+    }));
+    form.addEventListener("submit", event => {
+      if (confirmed && !button.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!button.disabled && !dialog.open) dialog.showModal();
+    });
+    dialog.querySelector("[data-review-back]").addEventListener("click", () => dialog.close());
+    dialog.querySelector("[data-review-commit]").addEventListener("click", async event => {
+      event.currentTarget.disabled = true;
+      await validate();
+      if (!dialog.open || expired || tabStale || button.disabled) return;
+      confirmed = true;
+      dialog.close();
+      form.requestSubmit(button);
+    });
+    dialog.addEventListener("close", () => {
+      if (!expired && !tabStale) dialog.querySelector("[data-review-commit]").disabled = false;
+    });
+    narrow.addEventListener("change", update);
+    document.addEventListener("visibilitychange", validate);
+    window.addEventListener("focus", validate);
+    window.setInterval(validate, 15000);
+    update();
+  }
   window.worklore = { swap, announce };
 })();

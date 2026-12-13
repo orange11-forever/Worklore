@@ -27,6 +27,20 @@ class CheckSet:
         return sum(row["passed"] for row in self.items.values())
 
 
+def _observation(value):
+    # Never carry arbitrary JavaScript objects (unsafe text, huge numbers,
+    # extra properties or nested structures) into model inputs or PostgreSQL.
+    if not isinstance(value, dict) or value.keys() != {"ids", "state"}:
+        return None
+    ids, state = value["ids"], value["state"]
+    if (not isinstance(ids, list) or len(ids) > 10 or not isinstance(state, dict)
+            or state.keys() != {"owner", "status"}):
+        return None
+    if any(not isinstance(x, str) or len(x)>80 or not x.isprintable() for x in [*ids,*state.values()]):
+        return None
+    return value
+
+
 def grade_wl128(run) -> CheckSet:
     # Reject the entire response if any case is missing, duplicated or unknown.
     results = run.results
@@ -41,15 +55,17 @@ def grade_wl128(run) -> CheckSet:
         steps = observed.get(key)
         valid = isinstance(steps, list) and len(steps) == len(spec)
         failure = None
+        observations = []
         actual = None
         for i, (action, value, ids) in enumerate(spec):
             state["owner" if action == "clear_owner" else action] = value
-            actual = steps[i] if isinstance(steps, list) and i < len(steps) else None
+            actual = _observation(steps[i]) if isinstance(steps, list) and i < len(steps) else None
+            observations.append(actual)
             got = actual.get("ids") if isinstance(actual, dict) else None
             if (not isinstance(got, list) or not all(isinstance(t, str) for t in got)
                     or sorted(got) != ids or actual.get("state") != state):
                 valid = False
                 if failure is None:
                     failure = {"step": i + 1, "expected": {"ids": ids, "state": state.copy()}, "actual": actual}
-        items[key] = {"passed": valid, "actual": actual, "failure": failure}
+        items[key] = {"passed": valid, "actual": actual, "failure": failure, "observations": observations}
     return CheckSet(items)

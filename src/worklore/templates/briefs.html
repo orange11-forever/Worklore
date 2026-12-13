@@ -68,6 +68,23 @@
     </form>
     {% else %}<p class="wl-muted">待配置。请先在<a href="/projects/{{ project.id }}/members">成员角色</a>中分配技术负责人和审核人。</p>{% endif %}
   {% endif %}
+  {% if brief.assignments and choices.technical and choices.review %}
+  <details>
+    <summary>调整验收成员</summary>
+    <p class="wl-muted">更换覆盖确认人后，需要重新确认用例并复验。更换审核人后，旧批准失效。</p>
+    <form class="wl-form" action="/baselines/{{ brief.assignments.baseline_id }}/assignments" method="post">
+      {{ account_fields(shell, uuid4(), brief.assignments.version) }}
+      {% for key,label,people in [('coverage_owner','覆盖确认人',choices.manage_members),('technical_owner','技术负责人',choices.technical),('reviewer','指定审核人',choices.review)] %}
+      <label>{{ label }}
+        <select class="wl-input" name="{{ key }}" required>
+          {% for person in people %}<option value="{{ person.actor_id }}"{% if person.actor_id==brief.assignments[key] %} selected{% endif %}>{{ person.display_name }} · @{{ person.username }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+      <div class="wl-actions"><button class="wl-btn wl-btn--secondary" type="submit" data-write>更新验收分工</button></div>
+    </form>
+  </details>
+  {% endif %}
   {% for t in brief.tasks %}
   <article class="wl-grant-row">
     <div class="wl-actions">

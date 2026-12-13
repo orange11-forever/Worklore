@@ -104,7 +104,8 @@ def invalidate_access(tx: Tx, org_id: UUID) -> None:
     lock_organization(tx, org_id)
     tasks = tx.execute(
         """SELECT t.*,p.tool_call_limit AS project_limit FROM tasks t JOIN projects p ON p.id=t.project_id
-           WHERE t.org_id=%s AND (state IN ('waiting','ready','offered','running','blocked','approved')
+           WHERE t.org_id=%s AND stop_code IS DISTINCT FROM 'repair_limit'
+             AND (state IN ('waiting','ready','offered','running','blocked','approved')
              OR (state='paused' AND stop_code='budget'))
            ORDER BY t.id FOR NO KEY UPDATE OF t""", (org_id,),
     ).fetchall()

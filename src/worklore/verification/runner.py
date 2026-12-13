@@ -2,7 +2,7 @@
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from types import MappingProxyType
@@ -32,9 +32,11 @@ class Suite:
     mapping: dict[str, str]
     version: int = 1
     id: UUID | None = None
+    bindings: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "mapping", MappingProxyType(dict(self.mapping)))
+        object.__setattr__(self, "bindings", MappingProxyType(dict(self.bindings)))
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,7 @@ def sample_files():
 
 
 def driver_digest():
-    return sha256(b"\0".join((RESOURCES / "runner" / name).read_bytes()
+    return sha256(b"\0".join((RESOURCES / "runner" / name).read_text(encoding="utf8").encode()
                             for name in ("Dockerfile", "run.mjs"))).hexdigest()
 
 
@@ -91,9 +93,10 @@ def run_checks(snapshot: Snapshot, suite: Suite, permit: "Permit", *, command=CH
             "--network=none", "--read-only", "--cpus=1", "--memory=512m", "--memory-swap=512m",
             "--pids-limit=64", "--cap-drop=ALL", "--cap-add=SETUID", "--cap-add=SETGID",
             "--security-opt=no-new-privileges", "--tmpfs=/work:rw,nosuid,noexec,nodev,size=4m,mode=0755", IMAGE]
-    payload = json.dumps({"files": dict(snapshot.files), "probes": probes(), "names": list(suite.mapping.values())})
     start = datetime.now(UTC)
     seconds = min(60, (permit.deadline - start).total_seconds())
+    payload = json.dumps({"files": dict(snapshot.files), "probes": probes(), "names": list(suite.mapping.values()),
+                          "deadline": int((start.timestamp() + seconds) * 1000)})
     if seconds <= 0:
         raise RunnerBlocked("本轮执行已超时")
     try:

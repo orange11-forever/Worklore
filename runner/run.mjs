@@ -10,9 +10,38 @@ if (process.argv[2] === "observe") {
   const results = [];
   for (const {key, actions} of input) {
     const context = vm.createContext({}, {codeGeneration:{strings:false, wasm:false}});
-    const mod = new vm.SourceTextModule(readFileSync("filter.mjs", "utf8"), {context});
     const steps = [];
     try {
+      // Capture the primitive data fields the UI actually consumes. Do not
+      // serialize a candidate's object, accessors, or custom toJSON method.
+      vm.runInContext(`
+        const observe = (() => {
+          const {getOwnPropertyDescriptor: descriptor, create, setPrototypeOf} = Object;
+          const {isArray} = Array;
+          const {stringify} = JSON;
+          const field = (obj, key) => {
+            const d = descriptor(obj,key);
+            if (!d || !("value" in d)) throw Error("non-data field");
+            return d.value;
+          };
+          const text = value => {
+            if (typeof value !== "string" || value.length > 80) throw Error("invalid field");
+            return value;
+          };
+          return result => {
+            const ids = field(result,"ids"), state = field(result,"state");
+            if (!isArray(ids) || ids.length > 10) throw Error("invalid ids");
+            const sample = create(null);
+            sample.ids = setPrototypeOf([],null);
+            for(let i=0;i<ids.length;i++) sample.ids[i] = text(field(ids,i));
+            sample.state = create(null);
+            sample.state.owner = text(field(state,"owner"));
+            sample.state.status = text(field(state,"status"));
+            return stringify(sample);
+          };
+        })();
+      `, context);
+      const mod = new vm.SourceTextModule(readFileSync("filter.mjs", "utf8"), {context});
       await mod.link(() => {throw Error("imports not allowed");});
       await mod.evaluate({timeout:1000});
       context.applyFilter = mod.namespace.applyFilter;
@@ -21,7 +50,7 @@ if (process.argv[2] === "observe") {
       for (const action of actions) {
         context.action = JSON.stringify(action);
         const text = vm.runInContext(
-          'var r=applyFilter(tasks,state,JSON.parse(action)); state=r.state; JSON.stringify(r)',
+          'var r=applyFilter(tasks,state,JSON.parse(action)); state=r.state; observe(r)',
           context, {timeout:1000});
         if (text.length > 4096) break;
         steps.push(JSON.parse(text));
@@ -38,13 +67,19 @@ if (process.argv[2] === "observe") {
   process.setgroups([]);
   process.setgid(65534);
   process.setuid(65534);
-  const run = (args, data="") => spawnSync(process.execPath,args,{
-    env:{LANG:"C.UTF-8"},encoding:"utf8",maxBuffer:240000,input:data
-  });
+  const deadline = Math.min(Date.now()+60000,input.deadline);
+  const run = (args, data="") => {
+    const timeout = deadline-Date.now();
+    if (!(timeout>0)) process.exit(2);
+    const proc = spawnSync(process.execPath,args,{
+      env:{LANG:"C.UTF-8"},encoding:"utf8",maxBuffer:240000,input:data,timeout,killSignal:"SIGKILL"
+    });
+    if (proc.error || Date.now()>=deadline) process.exit(2);
+    return proc;
+  };
   const checks = run(["--no-warnings","--experimental-vm-modules",import.meta.filename,"observe"],
                      JSON.stringify(input.probes));
   const tests = run(["--test","--test-reporter=tap","tests/owner.test.mjs"]);
-  if (checks.error || tests.error) process.exit(2);
   const tap = tests.stdout;
   const names = tap.split("\n").filter(line => /^ok [0-9]+ - /.test(line))
     .map(line => line.replace(/^ok [0-9]+ - /,""));

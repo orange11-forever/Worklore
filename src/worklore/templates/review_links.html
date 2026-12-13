@@ -1,0 +1,34 @@
+{% from "components/forms.html" import account_fields %}
+{% if reviews %}
+<section class="wl-panel" aria-labelledby="review-history">
+  <h2 id="review-history">交付审核</h2>
+  {% for item in reviews["items"] %}
+  <div class="wl-grant-row">
+    <a href="/reviews/{{ item.id }}">交付说明 V{{ item.notes_version }} ·
+      {%- if item.decision in ["return","reject"] %} {{ reviews.labels[item.decision] }}
+      {%- elif loop.first and reviews.approved %} 已批准，待交付
+      {%- elif loop.first and reviews.pending %} 待审核
+      {%- else %} 已失效{% endif -%}
+    </a>
+    {% if item.reason %}<p class="wl-copy">{{ item.reason }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  {% if reviews.stale %}
+  <p class="wl-muted">验证依据已变更。请重新核对用例覆盖，完成复验后再申请。</p>
+  {% elif reviews.can_request %}
+  <form class="wl-form" action="/reports/{{ reviews.report_id }}/reviews" method="post">
+    {{ account_fields(shell, uuid4(), reviews.version) }}
+    {% if reviews.approved %}
+    <p class="wl-muted">重新申请会生成新版交付说明，原批准随之失效。</p>
+    {% else %}
+    <p class="wl-muted">协调智能体会根据本次提交和验证报告整理交付说明，交给指定审核人决定。</p>
+    {% endif %}
+    <div class="wl-actions">
+      <button class="wl-btn wl-btn--primary" data-write>{{ '重新申请审核' if reviews["items"] else '发起审核' }}</button>
+    </div>
+  </form>
+  {% elif not reviews["items"] %}
+  <p>等待项目负责人发起审核。</p>
+  {% endif %}
+</section>
+{% endif %}

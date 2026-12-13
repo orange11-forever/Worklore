@@ -34,6 +34,8 @@
     <p class="wl-copy">{{ e.created_at.strftime('%m-%d %H:%M UTC') }} · {{ e.display_name }} · {{ actions.get(e.event,e.event) }} {{ e.reason or '' }}</p>
     {% endfor %}
   </section>
+  {% include "task_evidence.html" %}
+  {% include "review_links.html" %}
   {% if (manager or technical) and task.state not in ['cancelled','done'] %}
   <section class="wl-panel">
     <h2>任务管理</h2>

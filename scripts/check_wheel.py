@@ -30,6 +30,13 @@ def main() -> None:
         "migrations/013_handoffs.sql",
         "migrations/014_runs.sql",
         "migrations/014_z_stop_codes.sql",
+        "migrations/015_artifacts.sql",
+        "migrations/016_reports.sql",
+        "migrations/017_approvals.sql",
+        "templates/coverage.html",
+        "templates/task_evidence.html",
+        "templates/review.html",
+        "templates/review_links.html",
         "runner/Dockerfile",
         "runner/run.mjs",
         "examples/task-board/filter.mjs",
@@ -56,6 +63,11 @@ def main() -> None:
     for relative in required:
         if not (PACKAGE / relative).is_file():
             raise FileNotFoundError(relative)
+    from worklore.verification.runner import sample_files
+    if set(sample_files()) != {"index.html", "filter.mjs", "tasks.json"}:
+        raise RuntimeError("Unexpected task board assets")
+    if (PACKAGE / "tests").exists() or any(PACKAGE.rglob("faulty.mjs")) or any(PACKAGE.rglob("fixed.mjs")):
+        raise RuntimeError("Test answers must stay outside the wheel")
 
     with TestClient(build_dev_app()) as client:
         for url in (

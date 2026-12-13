@@ -49,6 +49,16 @@ def test_no_host_fallback(monkeypatch):
         run_checks(*sample("fixed"), permit())
 
 
+def test_invalid_observations_stay_out_of_evidence():
+    from worklore.verification.wl128 import PROBES
+
+    bad = {"state": {"owner": "", "status": ""}, "ids": ["T1\x00"]}
+    rows = [{"key": k, "steps": [bad] * len(v)} for k, v in PROBES.items()]
+    grade = grade_wl128(SimpleNamespace(results=rows))
+    assert grade.passed == 0
+    assert all(row["actual"] is None and row["failure"]["actual"] is None for row in grade.items.values())
+
+
 def test_duplicate_mapping_or_incorrect_clear_protocol(runner_image):
     snap, suite = sample("fixed")
     snap = replace(snap, files={**snap.files, "tests/owner.test.mjs": suite.source + '\ntest("owner", () => {});'})
@@ -77,3 +87,13 @@ def test_infinite_candidate_does_not_pass(runner_image):
     snap = replace(snap, files={**snap.files, "filter.mjs": "while (true) {}"})
     with pytest.raises(RunnerBlocked):
         run_checks(snap, suite, permit(2))
+
+
+def test_observe_actual_fields_even_with_custom_serialization(runner_image):
+    snap, suite = sample("fixed")
+    source = snap.files["filter.mjs"].replace(
+        "return {state: next, ids: visible.map(t => t.id)};",
+        "return {state:next, ids:[], toJSON(){ return {state:next, ids:visible.map(t=>t.id)}; }};",
+    )
+    snap = replace(snap, files={**snap.files, "filter.mjs": source})
+    assert grade_wl128(run_checks(snap, suite, permit())).passed == 0

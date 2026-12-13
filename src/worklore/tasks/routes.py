@@ -78,6 +78,9 @@ def project_work(tx, actor, project):
                ORDER BY v.version DESC,t.created_at,t.kind""", (brief["id"],)
         ).fetchall()
         brief["planned"] = any(t["baseline_version"] == brief["baseline_version"] for t in brief["tasks"])
+        if brief["planned"] and owner:
+            brief["assignments"] = tx.execute("SELECT * FROM workflow_assignments WHERE baseline_id=%s",
+                                               (brief["history"][0]["id"],)).fetchone()
         brief["preparations"] = tx.execute(
             """SELECT * FROM tasks WHERE brief_id=%s AND baseline_id IS NULL AND state<>'done'
                ORDER BY created_at""", (brief["id"],)
@@ -182,6 +185,10 @@ def register_workflow(app: FastAPI, templates: Jinja2Templates):
             context = {"shell": shell, "task": task, "project": project, "comments": comments, "labels": LABELS,
                            "states": STATES, "uuid4": uuid4}
             manager = "owner" in project["roles"] and not project["frozen"]
+            from worklore.delivery.routes import review_context
+            from worklore.verification.routes import evidence_context
+            context.update(evidence_context(tx, task))
+            context["reviews"] = review_context(tx, task, session.actor)
             technical = "technical" in project["roles"] and tx.execute(
                 "SELECT 1 FROM workflow_assignments WHERE baseline_id=%s AND technical_owner=%s",
                 (task["baseline_id"], session.actor.id),
@@ -224,6 +231,9 @@ def register_workflow(app: FastAPI, templates: Jinja2Templates):
                     reassign(tx, actor, task_id, executor_id, responsible_id, reason)
                 else:
                     control(tx, actor, task_id, action, reason)
+                if task["kind"] == "verify" and action in {"resume", "reassign"}:
+                    from worklore.verification.artifacts import advance
+                    advance(tx, task["baseline_id"], actor.id)
                 cmd.record(tx, task_id, expected_version+1, {"membership_id": str(scope["membership_id"])})
         if task["kind"] == "personal":
             return RedirectResponse(f"/private?draft_id={task['resource_id']}#history-title", 303)
