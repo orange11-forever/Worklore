@@ -9,6 +9,7 @@
   'knowledge': ('经验', '/knowledge'),
   'activity': ('活动', '/activity'),
   'members': ('成员', '/members'),
+  'agents': ('智能体', '/agents'),
 } %}
 
 {% macro org_switcher(shell, org_switch_action='/session/organization') -%}
@@ -228,7 +229,7 @@
       {%- if 'org.members' in shell.entries %}
       <a class="wl-nav-item{% if shell.current == 'org.members' %} is-current{% endif %}" href="/org/members"{% if shell.current == 'org.members' %} aria-current="page"{% endif %}>
         <svg class="wl-icon" aria-hidden="true"><use href="/static/ui/icons.svg#users"></use></svg>
-        <span class="wl-nav-item__label wl-truncate">成员</span>
+        <span class="wl-nav-item__label wl-truncate">组织成员</span>
       </a>
       {%- endif %}
       {%- if 'org.agents' in shell.entries %}

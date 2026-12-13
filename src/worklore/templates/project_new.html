@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+
+{% block title %}创建项目 · {{ shell.org.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<span>{{ shell.org.name }}</span>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">创建项目</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>创建项目</h1>
+    <p class="wl-muted">你将成为「{{ shell.org.name }}」中新项目的负责人。创建后，可选择参与的成员和智能体。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  <section class="wl-panel" aria-label="项目信息">
+    <form class="wl-form" method="post" action="/projects">
+      {{ account_fields(shell, uuid4(), 1) }}
+      <div class="wl-field">
+        <label for="project-name">项目名称</label>
+        <input class="wl-input" id="project-name" name="name" maxlength="80" autocomplete="off" required>
+      </div>
+      <div class="wl-actions">
+        <button class="wl-btn wl-btn--primary" type="submit" data-write>创建项目</button>
+        <a class="wl-btn wl-btn--secondary" href="/inbox">取消</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

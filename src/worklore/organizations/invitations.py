@@ -16,8 +16,9 @@ from worklore.identity.session import (
     SESSION_COOKIE,
     Session,
     check_account_write,
-    check_write,
+    check_org_write,
     find_account_session,
+    lock_organization,
 )
 from worklore.organizations.workspaces import account_command, switch_org
 from worklore.ui.context import build_shell
@@ -36,6 +37,7 @@ def _now(tx: Tx) -> datetime:
 
 
 def _require_admin(tx: Tx, issuer: Actor) -> None:
+    lock_organization(tx, issuer.org_id)
     allowed = tx.execute(
         """SELECT 1 FROM org_memberships m
            JOIN actors a ON a.id = m.actor_id AND a.org_id = m.org_id
@@ -75,15 +77,27 @@ def _invalid_invite() -> HTTPException:
     return HTTPException(404, "邀请码不可用，请核对当前账号和邀请码，或联系邀请人重新生成。")
 
 
+def _lock_destination(tx: Tx, token_hash: bytes) -> None:
+    # Match the lock order of suspension and removal: organization first,
+    # then sessions, invites and membership rows. Recheck the code under lock.
+    row = tx.execute(
+        "SELECT org_id FROM invitations WHERE token_hash = %s", (token_hash,),
+    ).fetchone()
+    if row:
+        lock_organization(tx, row["org_id"])
+
+
 def accept_invite(tx: Tx, account_id: UUID, token: str) -> UUID:
     token = token.strip()
     if len(token) != 43 or not token.isascii():
         raise _invalid_invite()
+    token_hash = sha256(token.encode()).digest()
+    _lock_destination(tx, token_hash)
     invite = tx.execute(
         """SELECT id, org_id, target_account_id, accepted_by_account_id,
-                  accepted_membership_id, revoked_at, expires_at
+                  accepted_membership_id, revoked_at, created_at, expires_at
            FROM invitations WHERE token_hash = %s FOR UPDATE""",
-        (sha256(token.encode()).digest(),),
+        (token_hash,),
     ).fetchone()
     if not invite or invite["revoked_at"] or invite["target_account_id"] not in (None, account_id):
         raise _invalid_invite()
@@ -92,6 +106,13 @@ def accept_invite(tx: Tx, account_id: UUID, token: str) -> UUID:
             raise _invalid_invite()
         return invite["accepted_membership_id"]
     if _now(tx) >= invite["expires_at"]:
+        raise _invalid_invite()
+    # A reusable link held before departure cannot authorize a fresh identity.
+    if tx.execute(
+        """SELECT 1 FROM org_memberships WHERE account_id = %s AND org_id = %s
+           AND status = 'removed' AND removed_at >= %s""",
+        (account_id, invite["org_id"], invite["created_at"]),
+    ).fetchone():
         raise _invalid_invite()
 
     # Another code for this member can hold the membership lock. Recheck the
@@ -182,7 +203,7 @@ def register_invitation_routes(app: FastAPI, templates: Jinja2Templates) -> None
         csrf_token: Annotated[str | None, Form()] = None,
     ):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             authority = _authority(session)
             key = normalize_login(target_login)
             command = Command.prepare(session.actor, command_id, "issue_invite", [expected_version, key])
@@ -213,7 +234,7 @@ def register_invitation_routes(app: FastAPI, templates: Jinja2Templates) -> None
         csrf_token: Annotated[str | None, Form()] = None,
     ):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             authority = _authority(session)
             command = Command.prepare(session.actor, command_id, "revoke_invite", [invite_id, expected_version])
             if not command.replay(tx):
@@ -243,11 +264,13 @@ def register_invitation_routes(app: FastAPI, templates: Jinja2Templates) -> None
         csrf_token: Annotated[str | None, Form()] = None,
     ):
         with app.state.transaction() as tx:
+            check_account_write(tx, request, csrf_token, lock=False)
+            digest = sha256(token.strip().encode()).digest()
+            _lock_destination(tx, digest)
             session = check_account_write(tx, request, csrf_token)
-            digest = sha256(token.strip().encode()).hexdigest()
             try:
                 membership_id = account_command(
-                    tx, session.account_id, command_id, "accept_invite", [digest],
+                    tx, session.account_id, command_id, "accept_invite", [digest.hex()],
                     lambda: accept_invite(tx, session.account_id, token),
                 )
             except HTTPException as exc:

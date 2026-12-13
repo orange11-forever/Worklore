@@ -1,5 +1,6 @@
 from fastapi import HTTPException
 
+from worklore.agents.registry import seed_agent
 from worklore.db import Tx
 from worklore.identity.accounts import add_member, create_account, resolve_member
 
@@ -40,10 +41,10 @@ def _create_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
         human = resolve_member(tx, account, org_id)
         tx.execute(
             """
-            INSERT INTO actors (org_id, kind, slug, display_name, owner_id)
-            VALUES (%s, 'personal', %s, %s, %s)
+            UPDATE actors SET slug = %s, display_name = %s
+            WHERE org_id = %s AND owner_id = %s AND is_default_assistant
             """,
-            (org_id, assistant_slug, assistant_name, human.id),
+            (assistant_slug, assistant_name, org_id, human.id),
         )
         members.append((human.id, role))
 
@@ -59,6 +60,7 @@ def _create_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
             """,
             (org_id, slug, name),
         ).fetchone()
+        seed_agent(tx, agent["id"], slug)
         members.append((agent["id"], slug))
     project = tx.execute(
         """
@@ -69,7 +71,12 @@ def _create_pilot(tx: Tx, lin_password: str, chen_password: str) -> bool:
     ).fetchone()
     with tx.cursor() as cursor:
         cursor.executemany(
-            "INSERT INTO project_members (project_id, org_id, actor_id, role) VALUES (%s, %s, %s, %s)",
+            "INSERT INTO project_members (project_id, org_id, actor_id) VALUES (%s, %s, %s)",
+            [(project["id"], org_id, actor_id) for actor_id, _ in members],
+        )
+        cursor.executemany(
+            """INSERT INTO project_role_assignments (project_id, org_id, actor_id, role)
+               VALUES (%s, %s, %s, %s)""",
             [(project["id"], org_id, actor_id, role) for actor_id, role in members],
         )
     return True

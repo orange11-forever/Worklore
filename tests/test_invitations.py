@@ -265,8 +265,8 @@ def test_invite_wrong_account_expired_revoked(case, team):
             assert denied.value.status_code == 404
         assert tx.execute("SELECT id FROM invitations WHERE accepted_at IS NOT NULL").fetchall() == []
         assert tx.execute(
-            "SELECT id FROM actors WHERE org_id = %s", (team.org_id,)
-        ).fetchall() == [{"id": team.id}]
+            "SELECT kind, owner_id FROM actors WHERE org_id = %s ORDER BY kind", (team.org_id,),
+        ).fetchall() == [{"kind": "human", "owner_id": None}, {"kind": "personal", "owner_id": team.id}]
         assert accept_invite(tx, account(tx, "guest"), targeted.token)
 
 
@@ -324,9 +324,9 @@ def test_expiry_while_waiting_for_member_lock(case, team, monkeypatch):
         assert not tx.execute(
             "SELECT id FROM org_memberships WHERE org_id = %s AND account_id = %s", (team.org_id, user),
         ).fetchone()
-        assert tx.execute("SELECT id FROM actors WHERE org_id = %s", (team.org_id,)).fetchall() == [
-            {"id": team.id}
-        ]
+        assert tx.execute(
+            "SELECT kind, owner_id FROM actors WHERE org_id = %s ORDER BY kind", (team.org_id,),
+        ).fetchall() == [{"kind": "human", "owner_id": None}, {"kind": "personal", "owner_id": team.id}]
 
 
 def test_replay_http_cannot_select_replacement_membership(case, team):

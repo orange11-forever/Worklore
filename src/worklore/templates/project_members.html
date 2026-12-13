@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/status.html" import status_chip %}
+{% from "components/feedback.html" import empty_state %}
+
+{% block title %}项目成员 · {{ project.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">项目成员</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>项目成员</h1>
+    <p class="wl-muted">{{ project.name }} · @{{ project.slug }} · 仅获分配角色的成员可访问此项目。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  <section class="wl-panel" aria-labelledby="members-heading">
+    <h2 id="members-heading">分配角色</h2>
+    <p class="wl-muted">项目负责人管理分工，技术负责人处理技术例外，协作成员参与交付。这三类成员均可分享自己的草稿。审核人可审核指定事项，观察者仅可查看。</p>
+    <p class="wl-muted">角色可以多选。取消全部角色将移出项目，失去分享权限会撤销此项目的助理委托，已分享的副本保留。</p>
+    <form class="wl-actions" action="/projects/{{ project.id }}/members" method="get" role="search">
+      <input class="wl-input" type="search" name="q" value="{{ q }}" maxlength="64" placeholder="显示名或用户名" aria-label="搜索组织成员">
+      <button class="wl-btn wl-btn--secondary" type="submit">搜索</button>
+      {% if q %}<a href="/projects/{{ project.id }}/members">清除搜索</a>{% endif %}
+    </form>
+    {% if members %}
+    <div class="wl-stack">
+      {% for member in members %}
+      <article class="wl-grant-row" aria-labelledby="member-{{ member.actor_id }}">
+        <div class="wl-grant-row__head">
+          <h3 id="member-{{ member.actor_id }}">{{ member.display_name }} <span class="wl-muted">@{{ member.username }}</span></h3>
+          {% if not member.active %}{{ status_chip('warn', '已停用') }}
+          {% elif member.roles %}{{ status_chip('ok', '已加入') }}
+          {% else %}{{ status_chip('neutral', '未加入项目') }}{% endif %}
+        </div>
+        {% if member.active %}
+        <form action="/projects/{{ project.id }}/members" method="post" class="wl-form" aria-labelledby="member-{{ member.actor_id }}">
+          {{ account_fields(shell, uuid4(), project.version) }}
+          <input type="hidden" name="target_id" value="{{ member.actor_id }}">
+          <div class="wl-role-chips" role="group" aria-label="项目角色">
+            {% for role, label in labels.items() %}
+            <label class="wl-role-chip wl-role-chip--check">
+              <input type="checkbox" name="roles" value="{{ role }}"{% if role in member.roles %} checked{% endif %}>{{ label }}
+            </label>
+            {% endfor %}
+          </div>
+          {% if 'owner' in member.roles %}
+          <div class="wl-field">
+            <label for="successor-{{ member.actor_id }}">接任负责人（取消最后一位负责人时必选）</label>
+            <select class="wl-input" name="successor_id" id="successor-{{ member.actor_id }}">
+              <option value="">不转交</option>
+              {% for person in successors if person.actor_id != member.actor_id %}
+              <option value="{{ person.actor_id }}">{{ person.display_name }} @{{ person.username }}</option>
+              {% endfor %}
+            </select>
+            {% if successors | length == 1 %}<p class="wl-muted">如需转交，请先将其他成员加入项目。</p>{% endif %}
+          </div>
+          {% endif %}
+          <div class="wl-actions">
+            <button class="wl-btn wl-btn--secondary" type="submit" data-write>{{ '保存角色' if member.roles else '加入项目' }}</button>
+          </div>
+        </form>
+        {% else %}
+        <p class="wl-muted">{% for role in member.roles %}{{ labels[role] }}{% if not loop.last %}、{% endif %}{% endfor %} · 恢复组织身份后可调整角色</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}{{ empty_state('未找到符合条件的成员') }}{% endif %}
+    {% if page > 1 or has_next %}
+    <nav class="wl-actions" aria-label="项目成员分页">
+      {% if page > 1 %}<a href="?q={{ q | urlencode }}&amp;page={{ page - 1 }}">上一页</a>{% endif %}
+      <span class="wl-muted">第 {{ page }} 页</span>
+      {% if has_next %}<a href="?q={{ q | urlencode }}&amp;page={{ page + 1 }}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
+  </section>
+  <div class="wl-actions">
+    <a class="wl-btn wl-btn--primary" href="/projects/{{ project.id }}/agents">配置项目智能体</a>
+    <a class="wl-btn wl-btn--secondary" href="/projects/{{ project.id }}">项目概览</a>
+  </div>
+</div>
+{% endblock %}

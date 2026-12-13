@@ -12,9 +12,11 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
-from worklore.identity.admin import apply_admin_command
+from worklore.identity.admin import apply_admin_command, can_set_limit
+from worklore.identity.policy import PolicyDenied
 from worklore.identity.profile import (
     allow_attempt,
     register_account_routes,
@@ -26,22 +28,23 @@ from worklore.identity.session import (
     SESSION_AGE,
     SESSION_COOKIE,
     check_account_write,
+    check_org_write,
     close_session,
     find_account_session,
     find_session,
     matches_csrf,
     open_session,
 )
-from worklore.identity.session import check_write as _check_write
 from worklore.organizations.invitations import register_invitation_routes
+from worklore.organizations.members import register_member_routes
 from worklore.organizations.workspaces import register_workspace_routes
+from worklore.projects.access import register_project_routes, require_capability
 from worklore.ui.context import build_shell
 from worklore.ui.dev import register_dev_ui
 from worklore.ui.render import render
 from worklore.ui.security import security_headers
 from worklore.ui.shell import THEME_COOKIE, theme_preference
 
-ROLE_LABELS = {"owner": "项目负责人", "technical": "技术决策与验收"}
 _VALID_THEMES = {"light", "dark", "system"}
 
 
@@ -132,6 +135,9 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
             shell = build_shell(tx, request, session, current="inbox")
         return render(request, templates, "inbox.html", {"shell": shell})
 
+    # Register /projects/new before the dynamic UUID route.
+    register_project_routes(app, templates)
+
     @app.get("/projects/{project_id}")
     def project_page(request: Request, project_id: UUID):
         with app.state.transaction() as tx:
@@ -139,16 +145,11 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
             if session is None:
                 return RedirectResponse("/", 303)
             actor = session.actor
-            project = tx.execute(
-                """
-                SELECT p.id, p.slug, p.name, p.tool_call_limit, p.version, m.role
-                FROM project_members AS m
-                JOIN projects AS p ON p.id = m.project_id
-                WHERE p.id = %s AND m.actor_id = %s AND m.org_id = %s
-                """,
-                (project_id, actor.id, actor.org_id),
-            ).fetchone()
-            if project is None:
+            try:
+                project = require_capability(tx, actor, project_id, "view")
+            except PolicyDenied as exc:
+                if exc.status_code != 404:
+                    raise
                 shell = build_shell(tx, request, session, current="inbox")
                 return render(request, templates, "unavailable.html", {"shell": shell}, status_code=404)
             shell = build_shell(tx, request, session, current=f"project:{project_id}:overview", project_id=project_id)
@@ -159,32 +160,12 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
             {
                 "shell": shell,
                 "project": project,
-                "role_label": ROLE_LABELS.get(project["role"], project["role"]),
-                "can_manage": session.is_admin,
+                "can_manage": can_set_limit(session, project),
                 "uuid4": uuid4,
             },
         )
 
-    @app.get("/org/agents")
-    def org_agents_page(request: Request):
-        with app.state.transaction() as tx:
-            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
-            if session is None:
-                return RedirectResponse("/", 303)
-            if not session.is_admin:
-                shell = build_shell(tx, request, session, current="inbox")
-                return render(request, templates, "unavailable.html", {"shell": shell}, status_code=404)
-            agents = tx.execute(
-                """
-                SELECT id, slug, display_name, enabled, version
-                FROM actors
-                WHERE org_id = %s AND kind = 'org_agent'
-                ORDER BY slug
-                """,
-                (session.actor.org_id,),
-            ).fetchall()
-            shell = build_shell(tx, request, session, current="org.agents")
-        return render(request, templates, "org_agents.html", {"shell": shell, "agents": agents, "uuid4": uuid4})
+    register_agent_routes(app, templates)
 
     @app.get("/preferences/theme")
     def theme_fallback(theme: str = "system", next: str | None = None):
@@ -241,7 +222,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
         csrf_token: Annotated[str | None, Form()] = None,
     ):
         with app.state.transaction() as tx:
-            session = _check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             apply_admin_command(
                 tx, session, target_id=project_id, command_id=command_id,
                 expected_version=expected_version, tool_call_limit=tool_call_limit,
@@ -257,7 +238,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
         csrf_token: Annotated[str | None, Form()] = None,
     ):
         with app.state.transaction() as tx:
-            session = _check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             apply_admin_command(
                 tx, session, target_id=agent_id, command_id=command_id,
                 expected_version=expected_version,
@@ -267,6 +248,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     register_account_routes(app, templates, cookie_options)
     register_workspace_routes(app, templates)
     register_invitation_routes(app, templates)
+    register_member_routes(app, templates)
     register_sharing(app, templates)
     if os.getenv("WORKLORE_DEV_UI", "false").lower() == "true":
         register_dev_ui(app, templates)

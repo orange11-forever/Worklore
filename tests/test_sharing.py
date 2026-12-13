@@ -23,8 +23,13 @@ class SharingCase:
                    SELECT id, 'other', '其他项目' FROM organizations RETURNING id"""
             ).fetchone()["id"]
             tx.execute(
-                """INSERT INTO project_members (project_id, org_id, actor_id, role)
-                   SELECT %s, org_id, id, 'owner' FROM actors WHERE slug = 'lin'""",
+                """WITH member AS (
+                       INSERT INTO project_members (project_id, org_id, actor_id)
+                       SELECT %s, org_id, id FROM actors WHERE slug = 'lin'
+                       RETURNING project_id, org_id, actor_id
+                   )
+                   INSERT INTO project_role_assignments (project_id, org_id, actor_id, role)
+                   SELECT project_id, org_id, actor_id, 'owner' FROM member""",
                 (self.other_project_id,),
             )
 
@@ -99,14 +104,17 @@ class SharingCase:
     def leave_project(self):
         with self.transaction() as tx:
             return tx.execute(
-                """DELETE FROM project_members WHERE project_id = %s
-                   AND actor_id = (SELECT id FROM actors WHERE slug = 'lin')
-                   RETURNING project_id, org_id, actor_id, role""", (self.project_id,),
+                """DELETE FROM project_members m USING project_role_assignments r
+                   WHERE m.project_id = %s AND m.actor_id = (SELECT id FROM actors WHERE slug = 'lin')
+                     AND r.project_id = m.project_id AND r.actor_id = m.actor_id
+                   RETURNING m.project_id, m.org_id, m.actor_id, r.role""", (self.project_id,),
             ).fetchone()
 
     def rejoin_project(self, membership):
         with self.transaction() as tx:
-            tx.execute("""INSERT INTO project_members (project_id, org_id, actor_id, role)
+            tx.execute("""INSERT INTO project_members (project_id, org_id, actor_id)
+                          VALUES (%(project_id)s, %(org_id)s, %(actor_id)s)""", membership)
+            tx.execute("""INSERT INTO project_role_assignments (project_id, org_id, actor_id, role)
                           VALUES (%(project_id)s, %(org_id)s, %(actor_id)s, %(role)s)""", membership)
 
     def read_delegated(self, draft_id, *, assistant=None, project_id=None, **command):
@@ -305,6 +313,21 @@ def test_legacy_explicit_deny_retry_preserves_command_digest(sharing):
         assert tx.execute("SELECT id, fields FROM private_grants").fetchall() == [
             {"id": receipt["result_id"], "fields": fields},
         ]
+
+
+def test_pre_migration_delegated_read_retries_without_spending_another_call(sharing):
+    draft = sharing.create("lin")
+    assert sharing.grant(draft, call_limit=1).status_code == 303
+    command = {"command_id": uuid4(), "expected_version": 1}
+    first = sharing.read_delegated(draft, **command)
+    with sharing.transaction() as tx:
+        tx.execute(
+            """UPDATE command_receipts SET authority = (authority - 'roles') || '{"role":"owner"}'::jsonb
+               WHERE command_id = %s""", (command["command_id"],),
+        )
+    assert sharing.read_delegated(draft, **command) == first
+    with sharing.transaction() as tx:
+        assert tx.execute("SELECT used_calls FROM private_grants").fetchone()["used_calls"] == 1
 
 
 def test_preview_expires_when_membership_is_replaced(sharing):
@@ -523,8 +546,9 @@ def test_delegated_read_retry_consumes_quota_once_and_rechecks_authority(sharing
     assert denied.value.status_code in (403, 409)
 
 
+@pytest.mark.parametrize("blocking_row", ["account", "membership"])
 @pytest.mark.parametrize("delegated", [False, True], ids=["owned", "delegated"])
-def test_draft_read_waits_for_profile_before_locking_owner(sharing, delegated):
+def test_draft_read_waits_for_profile_before_locking_owner(sharing, delegated, blocking_row):
     from worklore.identity.policy import owned_draft, read_delegated_fields
     from worklore.identity.session import Actor
 
@@ -542,7 +566,10 @@ def test_draft_read_waits_for_profile_before_locking_owner(sharing, delegated):
     with sharing.transaction() as reader, ThreadPoolExecutor(max_workers=1) as pool:
         reader_pid = reader.info.backend_pid
         with sharing.transaction() as profile:
-            profile.execute("SELECT id FROM accounts WHERE login_key = 'lin' FOR UPDATE")
+            if blocking_row == "account":
+                profile.execute("SELECT id FROM accounts WHERE login_key = 'lin' FOR UPDATE")
+            else:
+                profile.execute("SELECT id FROM org_memberships WHERE actor_id = %s FOR UPDATE", (owner.id,))
             result = pool.submit(read, reader)
             deadline = monotonic() + 5
             while not profile.execute(
@@ -550,14 +577,15 @@ def test_draft_read_waits_for_profile_before_locking_owner(sharing, delegated):
             ).fetchone()["waiting"]:
                 if result.done():
                     result.result()
-                    pytest.fail("Read did not wait for the account")
-                assert monotonic() < deadline, "Reader did not reach the account lock"
+                    pytest.fail(f"Read did not wait for the {blocking_row}")
+                assert monotonic() < deadline, f"Reader did not reach the {blocking_row} lock"
                 sleep(0.01)
 
             # A conflicting owner lock here would complete the deadlock cycle.
             profile.execute("SELECT id FROM actors WHERE id = %s FOR NO KEY UPDATE NOWAIT", (owner.id,))
-            profile.execute("UPDATE accounts SET display_name = '新名字' WHERE login_key = 'lin'")
-            profile.execute("UPDATE actors SET display_name = '新名字' WHERE id = %s", (owner.id,))
+            if blocking_row == "account":
+                profile.execute("UPDATE accounts SET display_name = '新名字' WHERE login_key = 'lin'")
+                profile.execute("UPDATE actors SET display_name = '新名字' WHERE id = %s", (owner.id,))
         assert result.result(timeout=5) == "增加筛选"
 
 

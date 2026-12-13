@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "components/feedback.html" import banner, empty_state %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/identity.html" import nameplate %}
+{% from "components/status.html" import status_chip %}
+
+{% block title %}项目智能体 · {{ project.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">项目智能体</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>项目智能体</h1>
+    <p class="wl-muted">在「{{ project.name }}」中为每项能力分配一名或多名执行者。审批仍由获授权的真人负责。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  <section class="wl-panel" aria-labelledby="agent-coverage">
+    <h2 id="agent-coverage">执行者</h2>
+    <div class="wl-actions">
+      {% for key, name in capabilities.items() %}
+      {% set count = assigned[key]|length %}
+      {{ status_chip('ok' if count else 'warn', name ~ ' · ' ~ (count ~ ' 名' if count else '待配置')) }}
+      {% endfor %}
+    </div>
+    {% if not assigned.coordinator or not assigned.engineering or not assigned.testing %}
+    {{ banner('warn', '缺少执行者的任务暂时无法开始。请在下方分配能力。' if agents else '暂无可用执行者，任务暂时无法开始。') }}
+    {% endif %}
+    {% if assigned.engineering|length == 1 and assigned.engineering == assigned.testing %}
+    {{ banner('warn', '研发和独立验证需要不同的智能体。请再分配一名研发或测试执行者。') }}
+    {% endif %}
+    {% if can_configure %}
+    <a href="/org/agents">配置组织智能体</a>
+    {% else %}
+    <p class="wl-muted">若缺少所需能力，请联系组织管理员配置智能体。</p>
+    {% endif %}
+  </section>
+  <section class="wl-panel" aria-labelledby="agent-assign">
+    <h2 id="agent-assign">分配项目能力</h2>
+    {% if agents %}
+    <p class="wl-muted">每次保存一名智能体的分配。取消其全部勾选并保存，可以收回它的项目权限。</p>
+    {% endif %}
+    {% for agent in agents %}
+    <article class="wl-grant-row" data-agent-id="{{ agent.id }}">
+      <h3 id="agent-{{ agent.id }}">{{ nameplate(agent) }} <span class="wl-muted">#{{ agent.id.hex[:8] }}</span></h3>
+      <form class="wl-form wl-form--inline" action="/projects/{{ project.id }}/agents" method="post"
+            aria-labelledby="agent-{{ agent.id }}">
+        {{ account_fields(shell, uuid4(), project.version) }}
+        <input type="hidden" name="agent_id" value="{{ agent.id }}">
+        <input type="hidden" name="expected_agent_version" value="{{ agent.version }}">
+        <div class="wl-fieldset__checks">
+          {% for key, name in capabilities.items() if key in agent.capabilities %}
+          <label class="wl-check-item">
+            <input type="checkbox" name="capabilities" value="{{ key }}"{% if agent.id in assigned[key] %} checked{% endif %}>{{ name }}
+          </label>
+          {% endfor %}
+        </div>
+        <button class="wl-btn wl-btn--secondary" type="submit" data-write>保存分配</button>
+      </form>
+    </article>
+    {% else %}
+    {{ empty_state("组织尚未启用具备项目能力的共享智能体。") }}
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}
