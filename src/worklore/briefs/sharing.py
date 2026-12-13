@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from psycopg.types.json import Jsonb
 
+from worklore.agents.personal import check_generated_share, generated_scope
 from worklore.db import Tx
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.policy import (
@@ -101,6 +102,7 @@ def _publish_locked(tx: Tx, session: Session, draft_id: UUID, fields: list[str],
         return receipt["result_id"]
 
     expect_version(draft["version"], proof.expected_version)
+    check_generated_share(generated_scope(tx, owner, draft_id), project_id, selection)
     values = {field: draft[field] for field in selection}
     if not compare_digest(proof.preview_token, _preview_signature(session, command, project, values)):
         raise PolicyDenied("preview_required")
@@ -176,6 +178,7 @@ def _private_context(tx: Tx, actor: Actor) -> dict:
 def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
     grants = tx.execute(
         """SELECT g.*, a.display_name, a.slug AS assistant_slug, a.enabled, p.frozen,
+                  latest.draft_id AS generated_id, latest.status, latest.reason, latest.usage, latest.simulated,
                   coalesce(p.tool_call_limit, 0) AS tool_call_limit,
                   coalesce(p.name, '已离开的项目') AS project_name, coalesce(p.slug, '—') AS project_slug,
                   g.expires_at <= statement_timestamp() AS expired,
@@ -183,7 +186,13 @@ def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
            FROM private_grants AS g LEFT JOIN projects AS p ON p.id = g.project_id AND p.org_id = g.org_id
              AND EXISTS (SELECT 1 FROM project_role_assignments r WHERE r.project_id = g.project_id
                          AND r.org_id = g.org_id AND r.actor_id = g.owner_id)
-           JOIN actors AS a ON a.id = g.assistant_id WHERE g.draft_id = %s
+           JOIN actors AS a ON a.id = g.assistant_id
+           LEFT JOIN LATERAL (
+             SELECT r.draft_id, c.status, c.reason, c.usage, c.simulated
+             FROM personal_runs r JOIN model_calls c ON c.id=r.call_log_id AND c.org_id=r.org_id
+             WHERE r.grant_id=g.id AND r.org_id=g.org_id AND r.owner_id=g.owner_id
+             ORDER BY r.started_at DESC LIMIT 1
+           ) latest ON true WHERE g.draft_id = %s
            ORDER BY g.created_at DESC, g.id""", (draft_id,),
     ).fetchall()
     by_scope = defaultdict(list)
@@ -226,16 +235,18 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                 return RedirectResponse("/", 303)
             actor = session.actor
             context = _private_context(tx, actor)
-            draft = preview = None
+            draft = preview = generated = None
             grants = []
             if draft_id is not None:
                 with _access(tx, actor, DRAFT_READ, draft_id, project_id):
                     draft = owned_draft(tx, actor, draft_id)
+                    generated = generated_scope(tx, actor, draft_id)
                 grants = _grant_history(tx, draft_id)
                 if project_id is not None:
                     with _access(tx, actor, "share.preview", draft_id, project_id):
                         project = project_scope(tx, actor.org_id, actor.id, project_id, "share")
                         selection = selected_fields(fields or [])
+                        check_generated_share(generated, project_id, selection)
                     command = Command.prepare(actor, uuid4(), "share.publish",
                                               [draft_id, project_id, draft["version"], selection])
                     values = {field: draft[field] for field in selection}
@@ -247,7 +258,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
             shell = build_shell(tx, request, session, current="private")
         return render(request, templates, "private.html", context | {
             "shell": shell, "session": session, "draft": draft, "preview": preview, "grants": grants,
-            "labels": SHAREABLE, "uuid4": uuid4,
+            "labels": SHAREABLE, "uuid4": uuid4, "generated": generated,
         })
 
     @app.post("/drafts")
@@ -289,6 +300,8 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
             actor = session.actor
             with _access(tx, actor, "grant.create", draft_id, project_id):
                 draft = owned_draft(tx, actor, draft_id, exclusive=True)
+                if generated_scope(tx, actor, draft_id):
+                    raise PolicyDenied("preview_not_source")
                 selection = list(SHAREABLE) if decision == "deny" and not fields else selected_fields(fields or [])
                 command = Command.prepare(actor, command_id, "grant.create", [
                     draft_id, project_id, assistant_id, expected_version, selection, minutes, call_limit, decision,

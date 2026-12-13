@@ -12,6 +12,9 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from worklore.agents.personal import register_personal_routes
+from worklore.agents.ports import ModelPort
+from worklore.agents.providers import ChatCompletionsModel
 from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
@@ -74,10 +77,11 @@ def _safe_next(path: str | None) -> str:
     return path
 
 
-def create_app(*, dsn: str | None = None) -> FastAPI:
+def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> FastAPI:
     app = FastAPI(title="Worklore", docs_url=None, redoc_url=None, openapi_url=None,
                   dependencies=[Depends(_read_context)])
     app.state.transaction = partial(transaction, dsn or database_url())
+    app.state.model = model if model is not None else ChatCompletionsModel()
     secure_cookies = os.getenv("WORKLORE_SECURE_COOKIES", "false").lower() == "true"
     cookie_options = {"httponly": True, "secure": secure_cookies, "samesite": "lax", "path": "/"}
     templates = Jinja2Templates(directory=PACKAGE / "templates")
@@ -250,6 +254,7 @@ def create_app(*, dsn: str | None = None) -> FastAPI:
     register_invitation_routes(app, templates)
     register_member_routes(app, templates)
     register_sharing(app, templates)
+    register_personal_routes(app)
     if os.getenv("WORKLORE_DEV_UI", "false").lower() == "true":
         register_dev_ui(app, templates)
     return app

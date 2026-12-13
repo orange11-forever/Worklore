@@ -9,7 +9,9 @@
   <label for="{{ id }}">接收项目</label>
   <select id="{{ id }}" class="wl-input" name="project_id" required>
     <option value="">选择项目</option>
-    {% for project in projects %}<option value="{{ project.id }}">{{ project.name }} · @{{ project.slug }}</option>{% endfor %}
+    {% for project in projects if not generated or generated.project_id == project.id %}
+    <option value="{{ project.id }}"{% if generated %} selected{% endif %}>{{ project.name }} · @{{ project.slug }}</option>
+    {% endfor %}
   </select>
 </div>
 {% endmacro %}
@@ -18,17 +20,17 @@
 <fieldset class="wl-fieldset">
   <legend>{{ legend }}</legend>
   <div class="wl-fieldset__checks">
-    {% for key, label in labels.items() %}
+    {% for key, label in labels.items() if not generated or key in generated.fields %}
     <label class="wl-check-item"><input type="checkbox" name="fields" value="{{ key }}"> <span>{{ label }}</span></label>
     {% endfor %}
   </div>
 </fieldset>
 {% endmacro %}
 
-{% macro displayed_fields(values) %}
+{% macro displayed_fields(values, scope=none) %}
 <dl class="wl-kv">
   {% for key, label in labels.items() %}
-  {% if key in values %}
+  {% if key in values and (not scope or key in scope.fields) %}
   <div class="wl-kv__row">
     <dt class="wl-kv__key">{{ label }}</dt>
     <dd class="wl-kv__val wl-prewrap">{{ values[key] or '（空）' }}</dd>
@@ -101,16 +103,22 @@
       {% if draft %}
       <section class="wl-panel" aria-labelledby="draft-title">
         <h2 id="draft-title">草稿内容（只读）</h2>
-        {{ displayed_fields(draft) }}
+        {% if generated %}
+        <p class="wl-muted">个人助理整理{% if generated.simulated %} · 模拟结果{% endif %} · <a href="/private?draft_id={{ generated.source_id }}">返回原稿和委托记录</a></p>
+        {% if not generated.active %}<p class="wl-muted">原委托已失效，无法继续分享此草稿。</p>{% endif %}
+        {% endif %}
+        {{ displayed_fields(draft, generated) }}
+        {% if not generated %}
         <dl class="wl-kv">
           <div class="wl-kv__row">
             <dt class="wl-kv__key">私人备注</dt>
             <dd class="wl-kv__val wl-prewrap">{{ draft.private_note or '（空）' }}</dd>
           </div>
         </dl>
+        {% endif %}
       </section>
 
-      {% if projects %}
+      {% if projects and (not generated or generated.active) %}
       <section class="wl-panel" aria-labelledby="share-title">
         <h2 id="share-title">分享给项目</h2>
         <form class="wl-form" action="/private#share-preview" method="get">
@@ -121,6 +129,7 @@
         </form>
       </section>
 
+      {% if not generated %}
       <section class="wl-panel" aria-labelledby="grant-title">
         <h2 id="grant-title">委托个人助理</h2>
         {% if assistants %}
@@ -160,6 +169,7 @@
         {% endif %}
       </section>
       {% endif %}
+      {% endif %}
 
       {% if grants %}
       <section class="wl-panel" aria-labelledby="history-title">
@@ -190,6 +200,19 @@
               {% endif %}
               {{ grant.expires_at.strftime('%Y-%m-%d %H:%M UTC') }} 到期
             </p>
+            {% if grant.status == 'blocked' %}
+            {% set errors = {'timeout': '模型调用超时', 'invalid_response': '模型返回格式无效', 'authorization_changed': '委托或身份已变化'} %}
+            <p class="wl-error" role="alert">{{ errors.get(grant.reason, '模型不可用') }}，未生成草稿。请检查委托和模型配置后重试。</p>
+            {% elif grant.generated_id %}
+            <p class="wl-muted"><a href="/private?draft_id={{ grant.generated_id }}">查看助理草稿</a>{% if grant.simulated %} · 模拟结果{% endif %} · 用量 {{ grant.usage.total_tokens if grant.usage and grant.usage.total_tokens is defined else '未知' }}</p>
+            {% endif %}
+            {% if grant.active and not grant.blocked_reason and grant.decision == 'allow' %}
+            <form class="wl-actions" action="/grants/{{ grant.id }}/draft" method="post">
+              {{ account_fields(shell, uuid4(), draft.version) }}
+              <button class="wl-btn wl-btn--secondary" type="submit" data-write>{{ '重新起草' if grant.status else '请助理起草' }}</button>
+              <span class="wl-muted">将委托字段发送给模型，消耗一次读取额度。分享前需要本人确认。</span>
+            </form>
+            {% endif %}
             {% if not grant.revoked_at and not grant.expired %}
             <form class="wl-actions" action="/grants/{{ grant.id }}/revoke" method="post">
               {{ account_fields(shell, uuid4(), grant.version) }}
