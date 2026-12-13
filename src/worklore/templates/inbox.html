@@ -33,7 +33,18 @@
     {% endif %}
   </section>
   {% else %}
-  {{ empty_state("没有需要你决定的事项") }}
+  {% for group in ["待决策", "指派给我", "订阅更新"] %}
+    {% set entries = items | selectattr("category", "equalto", group) | list %}
+    {% if entries %}
+    <section class="wl-panel">
+      <h2>{{ group }}</h2>
+      {% for item in entries %}
+      <p><a href="{{ item.url }}">{{ item.title }} · {{ item.label }}</a></p>
+      {% endfor %}
+    </section>
+    {% endif %}
+  {% endfor %}
+  {% if not items %}{{ empty_state("没有需要你决定的事项") }}{% endif %}
   {% endif %}
 </div>
 {% endblock %}

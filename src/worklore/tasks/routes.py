@@ -1,0 +1,193 @@
+"""Project workflow pages. Every mutation uses the signed-in organisation context."""
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from worklore.agents.coordinator import Assignment, run_proposal
+from worklore.briefs.baseline import brief_scope, confirm_baseline
+from worklore.identity.commands import Command, expect_version
+from worklore.identity.session import SESSION_COOKIE, check_org_write, find_session
+from worklore.projects.access import (
+    CommandID,
+    Csrf,
+    Version,
+    eligible_members,
+    require_capability,
+)
+from worklore.tasks.graph import LABELS, STATES
+from worklore.ui.context import build_shell
+from worklore.ui.render import render
+
+
+def inbox(tx, actor):
+    items = tx.execute(
+        """WITH mine AS (
+             SELECT r.project_id, m.membership_id, bool_or(r.role='owner') AS owner,
+                    bool_or(r.role IN ('owner','technical','collaborator')) AS responsible
+             FROM project_role_assignments r JOIN project_members m USING (org_id,actor_id,project_id)
+             JOIN projects p ON p.id=r.project_id WHERE r.actor_id=%s AND r.org_id=%s AND NOT p.frozen
+             GROUP BY r.project_id,m.membership_id
+           )
+           SELECT '待决策' category,b.title,'确认基线' AS label,
+                  '/projects/' || b.project_id || '#brief-' || b.id AS url
+           FROM mine JOIN briefs b USING (project_id) JOIN baseline_drafts d ON d.brief_id=b.id
+           WHERE mine.owner AND d.revision=b.version
+           UNION ALL
+           SELECT '指派给我',b.title,t.kind,'/tasks/' || t.id
+           FROM mine JOIN briefs b USING (project_id) JOIN tasks t ON t.brief_id=b.id
+           WHERE mine.responsible AND t.responsible_id=%s AND t.baseline_id IS NOT NULL
+             AND t.state NOT IN ('done','cancelled','reassign')
+           UNION ALL
+           SELECT '订阅更新',b.title,'基线 V' || b.baseline_version,'/projects/' || b.project_id || '#brief-' || b.id
+           FROM mine JOIN briefs b USING (project_id) JOIN brief_subscriptions s
+           ON s.brief_id=b.id AND s.membership_id=mine.membership_id WHERE b.baseline_version>0""",
+        (actor.id, actor.org_id, actor.id),
+    ).fetchall()
+    for entry in items:
+        entry["label"] = LABELS.get(entry["label"], entry["label"])
+    return items
+
+
+def project_work(tx, actor, project):
+    project_id = project["id"]
+    owner = "owner" in project["roles"] and not project["frozen"]
+    briefs = tx.execute(
+        """SELECT b.*,s.membership_id IS NOT NULL AS subscribed FROM briefs b
+           LEFT JOIN brief_subscriptions s ON s.brief_id=b.id AND s.membership_id=%s
+           WHERE b.project_id=%s ORDER BY b.created_at DESC""", (project["membership_id"], project_id),
+    ).fetchall()
+    for brief in briefs:
+        brief["pending"] = tx.execute(
+            "SELECT * FROM baseline_drafts WHERE brief_id=%s AND revision=%s", (brief["id"], brief["version"])
+        ).fetchone()
+        brief["history"] = tx.execute(
+            "SELECT * FROM baselines WHERE brief_id=%s ORDER BY version DESC", (brief["id"],)
+        ).fetchall()
+        brief["tasks"] = tx.execute(
+            """SELECT t.*, a.display_name AS executor, h.display_name AS human, v.version AS baseline_version
+               FROM tasks t JOIN actors a ON a.id=t.executor_id JOIN actors h ON h.id=t.responsible_id
+               JOIN baselines v ON v.id=t.baseline_id WHERE t.brief_id=%s
+               ORDER BY v.version DESC,t.created_at,t.kind""", (brief["id"],)
+        ).fetchall()
+        brief["planned"] = any(t["baseline_version"] == brief["baseline_version"] for t in brief["tasks"])
+    shares = tx.execute(
+        """SELECT s.id,s.fields,a.display_name FROM project_shares s
+           JOIN actors a ON a.id=s.owner_id AND a.org_id=s.org_id WHERE s.project_id=%s ORDER BY s.created_at DESC""",
+        (project_id,),
+    ).fetchall() if owner and briefs else []
+    choices = {c: eligible_members(tx, actor, project_id, c) for c in ("manage_members", "technical", "review")
+               if owner and briefs}
+    return {"briefs": briefs, "choices": choices, "shares": shares, "manager": owner, "labels": LABELS, "states": STATES}
+
+
+def task_scope(tx, actor, task_id, *, write=False):
+    row = tx.execute(
+        """SELECT t.*,a.display_name AS executor,h.display_name AS human,b.title,
+                  v.version AS baseline_version,v.goal,v.checks
+           FROM tasks t JOIN actors a ON a.id=t.executor_id JOIN actors h ON h.id=t.responsible_id
+           JOIN briefs b ON b.id=t.brief_id JOIN baselines v ON v.id=t.baseline_id
+           WHERE t.id=%s AND t.org_id=%s""" + (" FOR UPDATE OF t" if write else ""),
+        (task_id, actor.org_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "任务不可用")
+    project = require_capability(tx, actor, row["project_id"], "view")
+    if write and project["frozen"]:
+        raise HTTPException(409, "项目已冻结")
+    return row, project
+
+
+def register_workflow(app: FastAPI, templates: Jinja2Templates):
+    @app.post("/projects/{project_id}/briefs")
+    def create(request: Request, project_id: UUID, title: Annotated[str, Form(max_length=120)],
+               command_id: CommandID, expected_version: Version, csrf_token: Csrf = None):
+        title = title.strip()
+        if not title:
+            raise HTTPException(422, "请填写需求名称")
+        with app.state.transaction() as tx:
+            actor = check_org_write(tx, request, csrf_token).actor
+            project = require_capability(tx, actor, project_id, "share")
+            cmd = Command.prepare(actor, command_id, "brief.create", [project_id, title, expected_version])
+            brief = cmd.replay(tx)
+            if not brief:
+                expect_version(project["version"], expected_version)
+                brief = tx.execute(
+                    "INSERT INTO briefs (org_id,project_id,author_id,title) VALUES (%s,%s,%s,%s) RETURNING id",
+                    (actor.org_id, project_id, actor.id, title),
+                ).fetchone()["id"]
+                cmd.record(tx, brief, 1, {"membership_id": str(project["membership_id"])})
+        return RedirectResponse(f"/projects/{project_id}#brief-{brief}", 303)
+
+    @app.post("/briefs/{brief_id}/propose")
+    def propose(request: Request, brief_id: UUID, shares: Annotated[list[UUID], Form()], command_id: CommandID,
+                expected_version: Version, csrf_token: Csrf = None):
+        return RedirectResponse(run_proposal(request, csrf_token, brief_id, expected_version, command_id,
+                                             shares=shares), 303)
+
+    @app.post("/briefs/{brief_id}/subscribe")
+    def subscribe(request: Request, brief_id: UUID, follow: Annotated[bool, Form()], command_id: CommandID,
+                  expected_version: Version, csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            actor = check_org_write(tx, request, csrf_token).actor
+            brief, scope = brief_scope(tx, actor, brief_id, "view")
+            cmd = Command.prepare(actor, command_id, "brief.follow", [brief_id, follow, expected_version])
+            if not cmd.replay(tx):
+                expect_version(brief["version"], expected_version)
+                tx.execute("INSERT INTO brief_subscriptions VALUES (%s,%s) ON CONFLICT DO NOTHING" if follow else
+                           "DELETE FROM brief_subscriptions WHERE brief_id=%s AND membership_id=%s",
+                           (brief_id, scope["membership_id"]))
+                cmd.record(tx, brief_id, expected_version, {"membership_id": str(scope["membership_id"])})
+        return RedirectResponse(f"/projects/{scope['id']}#brief-{brief_id}", 303)
+
+    @app.post("/baselines/{draft_id}/confirm")
+    def confirm(request: Request, draft_id: UUID, command_id: CommandID, expected_version: Version,
+                csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            actor = check_org_write(tx, request, csrf_token).actor
+            base = confirm_baseline(tx, actor, draft_id, expected_version, command_id=command_id)
+        return RedirectResponse(f"/projects/{base.project_id}#brief-{base.brief_id}", 303)
+
+    @app.post("/briefs/{brief_id}/plan")
+    def plan(request: Request, brief_id: UUID, coverage_owner: Annotated[UUID, Form()],
+             reviewer: Annotated[UUID, Form()], technical_owner: Annotated[UUID, Form()],
+             command_id: CommandID, expected_version: Version, csrf_token: Csrf = None):
+        selected = Assignment(coverage_owner, reviewer, technical_owner)
+        return RedirectResponse(run_proposal(request, csrf_token, brief_id, expected_version, command_id,
+                                             assignment=selected), 303)
+
+    @app.get("/tasks/{task_id}")
+    def detail(request: Request, task_id: UUID):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
+            if not session:
+                return RedirectResponse("/", 303)
+            task, project = task_scope(tx, session.actor, task_id)
+            shell = build_shell(tx, request, session, current=f"project:{project['id']}:overview", project_id=project["id"])
+            comments = tx.execute(
+                """SELECT a.display_name,c.* FROM task_comments c JOIN actors a ON a.id=c.actor_id
+                   WHERE c.task_id=%s ORDER BY c.created_at""", (task_id,),
+            ).fetchall()
+            context = {"shell": shell, "task": task, "project": project, "comments": comments, "labels": LABELS,
+                           "states": STATES, "uuid4": uuid4}
+        return render(request, templates, "task.html", context)
+
+    @app.post("/tasks/{task_id}/comments")
+    def comment(request: Request, task_id: UUID, body: Annotated[str, Form(max_length=2000)], command_id: CommandID,
+                expected_version: Version, csrf_token: Csrf = None):
+        if not body.strip():
+            raise HTTPException(422, "请填写评论")
+        with app.state.transaction() as tx:
+            actor = check_org_write(tx, request, csrf_token).actor
+            task, project = task_scope(tx, actor, task_id, write=True)
+            if set(project["roles"]) == {"observer"}:
+                raise HTTPException(403, "观察者只可查看讨论")
+            cmd = Command.prepare(actor, command_id, "task.comment", [task_id, expected_version, body])
+            if not cmd.replay(tx):
+                expect_version(task["version"], expected_version)
+                row = tx.execute("INSERT INTO task_comments (actor_id,task_id,body) VALUES (%s,%s,%s) RETURNING id",
+                                 (actor.id, task_id, body)).fetchone()
+                cmd.record(tx, row["id"], expected_version, {"membership_id": str(project["membership_id"])})
+        return RedirectResponse(f"/tasks/{task_id}", 303)

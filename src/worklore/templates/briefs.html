@@ -1,0 +1,90 @@
+{% from "components/status.html" import status_chip %}
+{% macro contents(version) %}
+<p class="wl-copy">{{ version.goal }}</p>
+<ol>{% for check in version.checks %}<li class="wl-copy">{{ check }}</li>{% endfor %}</ol>
+<small class="wl-muted">来源 · {{ version.source_ids | length }} 份项目分享</small>
+{% endmacro %}
+
+<section class="wl-panel" aria-labelledby="briefs-title">
+  <h2 id="briefs-title">项目需求</h2>
+  {% if not project.frozen and ('owner' in project.roles or 'technical' in project.roles or 'collaborator' in project.roles) %}
+  <form class="wl-form wl-form--inline" action="/projects/{{ project.id }}/briefs" method="post">
+    {{ account_fields(shell, uuid4(), project.version) }}
+    <label for="brief-title">需求名称</label>
+    <input class="wl-input" id="brief-title" name="title" required maxlength="120">
+    <button class="wl-btn wl-btn--secondary" type="submit" data-write>创建需求</button>
+  </form>
+  {% endif %}
+  {% if not briefs %}<p class="wl-muted">还没有需求。创建需求后，项目负责人可以从已分享的资料整理验收项。</p>{% endif %}
+</section>
+{% for brief in briefs %}
+<section class="wl-panel" id="brief-{{ brief.id }}">
+  <div class="wl-panel__head">
+    <h2>{{ brief.title }}</h2>
+    <form action="/briefs/{{ brief.id }}/subscribe" method="post">
+      {{ account_fields(shell, uuid4(), brief.version) }}
+      <input type="hidden" name="follow" value="{{ 'false' if brief.subscribed else 'true' }}">
+      <button type="submit" class="wl-btn wl-btn--secondary" data-write>{{ '取消订阅' if brief.subscribed else '订阅更新' }}</button>
+    </form>
+  </div>
+  {% if brief.pending %}
+    <h3>待确认基线</h3>
+    {{ contents(brief.pending) }}
+    {% if manager %}
+    <form class="wl-form" action="/baselines/{{ brief.pending.id }}/confirm" method="post">
+      {{ account_fields(shell, uuid4(), brief.version) }}
+      {% if brief.baseline_version %}<p class="wl-muted">确认后，旧版本未完成的任务会终止，已有批准将失效。</p>{% endif %}
+      <button class="wl-btn wl-btn--primary" type="submit" data-write>确认基线</button>
+    </form>
+    {% endif %}
+  {% endif %}
+  {% for v in brief.history %}
+    {% if loop.first %}<h3>基线 V{{ v.version }}</h3>{{ contents(v) }}
+    {% else %}<details><summary>基线 V{{ v.version }}</summary>{{ contents(v) }}</details>{% endif %}
+  {% endfor %}
+  {% if manager and brief.history and not brief.planned and not brief.pending %}
+    <h3>指定验收成员</h3>
+    {% if choices.technical and choices.review %}
+    <form class="wl-form" action="/briefs/{{ brief.id }}/plan" method="post">
+      {{ account_fields(shell, uuid4(), brief.version) }}
+      {% for key,label,people in [('coverage_owner','覆盖确认人',choices.manage_members),('technical_owner','技术负责人',choices.technical),('reviewer','指定审核人',choices.review)] %}
+      <label>{{ label }}
+        <select class="wl-input" name="{{ key }}" required>
+          {% for person in people %}<option value="{{ person.actor_id }}">{{ person.display_name }} · @{{ person.username }}</option>{% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+      <div class="wl-actions"><button class="wl-btn wl-btn--primary" type="submit" data-write>请协调智能体分工</button></div>
+    </form>
+    {% else %}<p class="wl-muted">待配置。请先在<a href="/projects/{{ project.id }}/members">成员角色</a>中分配技术负责人和审核人。</p>{% endif %}
+  {% endif %}
+  {% for t in brief.tasks %}
+  <article class="wl-grant-row">
+    <div class="wl-actions">
+      <a href="/tasks/{{ t.id }}">V{{ t.baseline_version }} · {{ labels[t.kind] }}</a>
+      {{ status_chip('ok' if t.state == 'done' else 'warn' if t.state in ['paused','blocked','reassign'] else 'neutral',states[t.state]) }}
+    </div>
+    <p>{{ t.executor }} · 责任人 {{ t.human }}</p>
+    {% if t.depends_on %}<p class="wl-muted">依赖 · {% for k in t.depends_on %}{{ labels[k] }}{{ '、' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% if t.reason %}<p class="wl-muted">{{ t.reason }}</p>{% endif %}
+  </article>
+  {% endfor %}
+  {% if manager %}
+    {% if shares %}
+    <details {% if not brief.history and not brief.pending %}open{% endif %}>
+      <summary>{{ '重新选择资料' if brief.pending or brief.history else '选择项目资料' }}</summary>
+      <form class="wl-form" action="/briefs/{{ brief.id }}/propose" method="post">
+        {{ account_fields(shell, uuid4(), brief.version) }}
+        {% for share in shares %}
+        <label class="wl-check-item"><input type="checkbox" name="shares" value="{{ share.id }}">
+          <span class="wl-copy">{{ share.display_name }} · {{ share.fields.values() | join(' · ') }}</span></label>
+        {% endfor %}
+        <div class="wl-actions"><button class="wl-btn wl-btn--primary" type="submit" data-write>整理基线</button></div>
+      </form>
+    </details>
+    {% else %}
+    <p class="wl-muted">尚无可选资料。请先在<a href="/private">私人空间</a>确认分享给本项目的字段。</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endfor %}

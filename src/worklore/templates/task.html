@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/status.html" import status_chip %}
+{% block title %}{{ labels[task.kind] }} · {{ task.title }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}#brief-{{ task.brief_id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">{{ task.title }}</span>
+{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>{{ labels[task.kind] }}</h1>
+    <p class="wl-muted">{{ task.title }} · 基线 V{{ task.baseline_version }}</p>
+  </header>
+  <section class="wl-panel">
+    <div class="wl-actions">{{ status_chip("neutral",states[task.state]) }} {{ task.executor }} · 责任人 {{ task.human }}</div>
+    {% if task.reason %}<p>{{ task.reason }}</p>{% endif %}
+    <p class="wl-copy">{{ task.goal }}</p>
+    <ol>{% for check in task.checks %}<li>{{ check }}</li>{% endfor %}</ol>
+  </section>
+  <section class="wl-panel">
+    <h2>讨论</h2>
+    {% for c in comments %}
+      <article class="wl-grant-row"><strong>{{ c.display_name }}</strong><p class="wl-copy">{{ c.body }}</p></article>
+    {% endfor %}
+    {% if not project.frozen and project.roles != ['observer'] %}
+    <form class="wl-form" action="/tasks/{{ task.id }}/comments" method="post">
+      {{ account_fields(shell, uuid4(), task.version) }}
+      <label for="comment">评论不会改变执行状态</label>
+      <textarea class="wl-input" id="comment" name="body" rows="3" maxlength="2000" required></textarea>
+      <div class="wl-actions"><button class="wl-btn wl-btn--secondary" type="submit" data-write>发表评论</button></div>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

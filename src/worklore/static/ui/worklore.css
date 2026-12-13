@@ -1962,6 +1962,12 @@ textarea {
 }
 
 .wl-gallery__card,
+.wl-copy {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-width: 0;
+}
+
 .wl-panel {
   display: flex;
   flex-direction: column;

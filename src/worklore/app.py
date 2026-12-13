@@ -42,6 +42,7 @@ from worklore.organizations.invitations import register_invitation_routes
 from worklore.organizations.members import register_member_routes
 from worklore.organizations.workspaces import register_workspace_routes
 from worklore.projects.access import register_project_routes, require_capability
+from worklore.tasks.routes import inbox, project_work, register_workflow
 from worklore.ui.context import build_shell
 from worklore.ui.dev import register_dev_ui
 from worklore.ui.render import render
@@ -137,7 +138,8 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
             if session is None:
                 return RedirectResponse("/", 303)
             shell = build_shell(tx, request, session, current="inbox")
-        return render(request, templates, "inbox.html", {"shell": shell})
+            items = inbox(tx, session.actor)
+        return render(request, templates, "inbox.html", {"shell": shell, "items": items})
 
     # Register /projects/new before the dynamic UUID route.
     register_project_routes(app, templates)
@@ -157,6 +159,7 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
                 shell = build_shell(tx, request, session, current="inbox")
                 return render(request, templates, "unavailable.html", {"shell": shell}, status_code=404)
             shell = build_shell(tx, request, session, current=f"project:{project_id}:overview", project_id=project_id)
+            work = project_work(tx, actor, project)
         return render(
             request,
             templates,
@@ -165,11 +168,13 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
                 "shell": shell,
                 "project": project,
                 "can_manage": can_set_limit(session, project),
+                **work,
                 "uuid4": uuid4,
             },
         )
 
     register_agent_routes(app, templates)
+    register_workflow(app, templates)
 
     @app.get("/preferences/theme")
     def theme_fallback(theme: str = "system", next: str | None = None):
