@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/feedback.html" import empty_state %}
+{% from "components/identity.html" import nameplate %}
+{% from "components/status.html" import status_chip %}
+
+{% set roles = {"owner": "所有者", "admin": "管理员", "member": "普通成员"} %}
+{% set labels = {
+  "promote": "设为管理员", "demote": "撤销管理员", "transfer": "转交所有权",
+  "suspend": "暂停", "resume": "恢复", "remove": "移除", "leave": "退出组织",
+} %}
+{% set effects = {
+  "promote": "此人将能邀请和管理普通成员、创建项目、配置组织智能体。",
+  "demote": "此人将成为普通成员。已发出的待领取邀请将撤销，原有项目分工和个人助理委托保留。",
+  "transfer": "此人将成为组织所有者。你将保留管理员权限，项目分工保持不变。",
+  "suspend": "立即暂停此人的组织访问，撤销未领取的邀请和个人助理委托。保留项目分工。",
+  "resume": "此人可以重新选择本组织，已有项目分工继续生效。个人助理需要重新授权。",
+  "remove": "此人将失去组织访问和所有项目资格，个人助理停用。再次加入需要新邀请。",
+  "leave": "你将失去此组织的私人空间和项目权限，个人助理停用。再次加入需要新邀请。",
+} %}
+
+{% block title %}组织成员 · {{ shell.org.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<span>{{ shell.org.name }}</span>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">组织成员</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>组织成员</h1>
+    <p class="wl-muted">组织角色决定管理权限。项目分工由各项目负责人安排。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  <section class="wl-panel" aria-label="成员列表">
+    <div class="wl-grant-row__head">
+      <form class="wl-form wl-form--inline" method="get" action="/org/members" role="search">
+        <input class="wl-input" type="search" name="q" value="{{ q }}" maxlength="64"
+               placeholder="展示名或用户名" aria-label="搜索展示名或用户名">
+        <button class="wl-btn wl-btn--secondary" type="submit">搜索</button>
+        {% if q %}<a href="/org/members">清除搜索</a>{% endif %}
+      </form>
+      {% if shell.org.role in ("owner", "admin") %}
+      <a class="wl-btn wl-btn--primary" href="/invitations">邀请成员</a>
+      {% endif %}
+    </div>
+    <div class="wl-stack">
+      {% for member in members %}
+      <article class="wl-grant-row" data-member-id="{{ member.id }}" data-login="{{ member.username }}">
+        <div class="wl-grant-row__head">
+          <div class="wl-actions wl-prewrap">
+            {{ nameplate(member, disambiguate=true) }}
+            {% if member.own %}<span class="wl-muted">我</span>{% endif %}
+            <span class="wl-role-chip">{{ roles[member.role] }}</span>
+          </div>
+          {% if not member.enabled %}
+          {{ status_chip("neutral", "已停用") }}
+          {% elif member.status == "suspended" %}
+          {{ status_chip("warn", "已暂停") }}
+          {% else %}
+          {{ status_chip("ok", "在用") }}
+          {% endif %}
+        </div>
+        {% if member.own and sole_owner %}
+        <p class="wl-muted">你是唯一的组织所有者。退出前，请先将所有权转交给其他在用成员。</p>
+        {% endif %}
+        {% if member.actions %}
+        <div class="wl-actions">
+          {% for action in member.actions %}
+          {% set danger = action in ("suspend", "remove", "leave", "transfer") %}
+          <details name="member-action">
+            <summary class="wl-btn wl-btn--{{ 'danger' if action in ('remove', 'leave') else 'secondary' }}">{{ labels[action] }}</summary>
+            <form class="wl-form" action="/org/members/{{ member.id }}" method="post">
+              {{ account_fields(shell, uuid4(), member.version) }}
+              <input type="hidden" name="action" value="{{ action }}">
+              <p class="wl-muted wl-prewrap">@{{ member.username }} · {{ effects[action] }}</p>
+              <button class="wl-btn wl-btn--{{ 'danger' if danger else 'primary' }}" type="submit" data-write>确认{{ labels[action] }}</button>
+            </form>
+          </details>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </article>
+      {% else %}
+      {{ empty_state("没有匹配的成员，请调整搜索内容。" if q else "本页没有成员。") }}
+      {% endfor %}
+    </div>
+    {% if page > 1 or has_next %}
+    <nav class="wl-actions" aria-label="成员分页">
+      {% if page > 1 %}<a rel="prev" href="?q={{ q|urlencode }}&amp;page={{ page - 1 }}">上一页</a>{% endif %}
+      <span class="wl-muted">第 {{ page }} 页</span>
+      {% if has_next %}<a rel="next" href="?q={{ q|urlencode }}&amp;page={{ page + 1 }}">下一页</a>{% endif %}
+    </nav>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

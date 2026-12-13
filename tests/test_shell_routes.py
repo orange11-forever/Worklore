@@ -127,11 +127,14 @@ def test_theme_form_preserves_current_path_and_query(case):
 def test_pilot_menus_only_offer_implemented_routes(case):
     assert case.login("lin").status_code == 303
     html = case.home("lin").text
-    for path in ("/account", "/organizations", "/invitations/accept", "/invitations"):
+    for path in ("/account", "/organizations", "/invitations/accept", "/invitations", "/org/members", "/projects/new"):
         assert f'href="{path}"' in html
         assert case.clients["lin"].get(path).status_code == 200
     assert 'action="/session/organization"' in html
-    for path in ("/org/members", "/org/settings", "/projects/new"):
-        assert f'"{path}"' not in html
+    assert 'href="/org/settings"' not in html
     assert 'href="/private"' in html and "试点团队" in html
     assert 'data-logout' in html and 'data-theme-menu' in html
+    assert case.login("chen").status_code == 303
+    member_home = case.home("chen").text
+    assert 'href="/org/members"' in member_home
+    assert 'href="/projects/new"' not in member_home and 'href="/invitations"' not in member_home

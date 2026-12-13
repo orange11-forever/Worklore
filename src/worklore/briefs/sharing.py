@@ -18,12 +18,14 @@ from psycopg.types.json import Jsonb
 from worklore.db import Tx
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.policy import (
+    CAPABILITY_ROLES,
     DRAFT_READ,
     PERSONAL_MODEL,
     PREPARE_BRIEF,
     SHAREABLE,
     PolicyDenied,
     effective_allowance,
+    lock_sharing_scope,
     owned_draft,
     project_scope,
     record_denial,
@@ -33,7 +35,7 @@ from worklore.identity.session import (
     SESSION_COOKIE,
     Actor,
     Session,
-    check_write,
+    check_org_write,
     find_session,
 )
 from worklore.ui.context import build_shell
@@ -52,30 +54,41 @@ class PublicationProof:
 
 def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id: UUID, *,
             proof: PublicationProof | None = None) -> UUID:
-    draft = owned_draft(tx, owner, draft_id)
     if proof is None:
+        owned_draft(tx, owner, draft_id)
         raise PolicyDenied("preview_required")
+    lock_sharing_scope(tx, owner.org_id)
     session = find_session(tx, proof.session_token, lock=True)
     if session is None or session.actor != owner:
         raise PolicyDenied("preview_required")
+    return _publish_locked(tx, session, draft_id, fields, project_id, proof)
+
+
+def _publish_locked(tx: Tx, session: Session, draft_id: UUID, fields: list[str], project_id: UUID,
+                    proof: PublicationProof) -> UUID:
+    """Both entry points have locked the organization before validating the session."""
+    owner = session.actor
+    draft = owned_draft(tx, owner, draft_id)
     selection = selected_fields(fields)
     command = Command.prepare(owner, proof.command_id, "share.publish",
                               [draft_id, project_id, proof.expected_version, selection])
+    project = project_scope(tx, owner.org_id, owner.id, project_id, "share")
     receipt = command.receipt(tx)
-    project = project_scope(tx, owner.org_id, owner.id, project_id)
     if not fullmatch(r"[0-9a-f]{64}", proof.preview_token):
         raise PolicyDenied("preview_required")
     preview_digest = sha256(f"{session.csrf_token}/{proof.preview_token}".encode("ascii")).hexdigest()
     if receipt:
         authority = receipt["authority"]
+        # A pre-migration receipt may contain just one historical role.
+        roles = authority.get("roles", [authority.get("role")])
+        if (authority.get("project_id") != str(project_id) or roles != project["roles"]
+                or ("membership_id" in authority and authority["membership_id"] != str(project["membership_id"]))):
+            raise PolicyDenied("share_unavailable", missing=True)
         if "preview_digest" in authority:
             if not compare_digest(preview_digest, authority["preview_digest"]):
                 raise PolicyDenied("preview_required")
         else:
             # Legacy receipts predate the stored proof digest. Only the existing copy can be returned.
-            if (authority.get("project_id") != str(project_id) or authority.get("role") != project["role"]
-                    or ("membership_id" in authority and authority["membership_id"] != str(project["membership_id"]))):
-                raise PolicyDenied("share_unavailable", missing=True)
             stored_share = tx.execute(
                 """SELECT id FROM project_shares WHERE id = %s AND org_id = %s AND project_id = %s
                    AND owner_id = %s AND source_draft_id = %s AND source_version = %s
@@ -97,7 +110,7 @@ def publish(tx: Tx, owner: Actor, draft_id: UUID, fields: list[str], project_id:
         (owner.org_id, project_id, owner.id, draft_id, draft["version"], Jsonb(values)),
     ).fetchone()
     return command.record(tx, share["id"], 1, {
-        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
+        "roles": project["roles"], "project_id": str(project_id), "project_version": project["version"],
         "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
         "org_membership_version": session.membership_version,
         "preview_digest": preview_digest,
@@ -125,7 +138,7 @@ def _preview_signature(session: Session, command: Command, project, values: dict
     message = json.dumps([
         session.csrf_token, str(command.actor.org_id), str(command.actor.id), session.actor_version,
         session.context_version, session.membership_version,
-        str(command.id), command.digest, str(project["membership_id"]), project["role"],
+        str(command.id), command.digest, str(project["membership_id"]), project["roles"],
         project["version"], project["name"], project["slug"], values,
     ], sort_keys=True, separators=(",", ":")).encode()
     return digest(_PREVIEW_KEY, message, "sha256").hex()
@@ -138,32 +151,38 @@ def _private_context(tx: Tx, actor: Actor) -> dict:
            ORDER BY created_at DESC, id""", params,
     ).fetchall()
     projects = tx.execute(
-        """SELECT p.id, p.name, p.slug FROM projects AS p
-           JOIN project_members AS m ON m.project_id = p.id AND m.org_id = p.org_id
-           WHERE m.org_id = %s AND m.actor_id = %s AND m.role IN ('owner', 'technical')
-           ORDER BY p.name, p.id""", params,
+        """SELECT p.id, p.name, p.slug FROM projects p
+           WHERE p.org_id = %s AND NOT p.frozen AND EXISTS (
+               SELECT 1 FROM project_role_assignments r WHERE r.project_id = p.id AND r.org_id = p.org_id
+               AND r.actor_id = %s AND r.role = ANY(%s::text[])
+           ) ORDER BY p.name, p.id""", (*params, list(CAPABILITY_ROLES["share"])),
     ).fetchall()
     assistants = tx.execute(
         """SELECT id, display_name, slug FROM actors WHERE org_id = %s AND owner_id = %s
-             AND kind = 'personal' AND enabled ORDER BY display_name, id""", params,
+             AND kind = 'personal' AND enabled ORDER BY is_default_assistant DESC, display_name, id""", params,
     ).fetchall()
     shares = tx.execute(
         """SELECT s.id, s.fields, s.created_at, p.name, p.slug AS project_slug, a.display_name FROM project_shares AS s
            JOIN projects AS p ON p.id = s.project_id AND p.org_id = s.org_id
-           JOIN project_members AS m ON m.project_id = s.project_id AND m.org_id = s.org_id
            LEFT JOIN actors AS a ON a.id = s.owner_id AND a.org_id = s.org_id
-           WHERE s.org_id = %s AND m.actor_id = %s ORDER BY s.created_at DESC, s.id""", params,
+           WHERE s.org_id = %s AND EXISTS (
+               SELECT 1 FROM project_role_assignments r WHERE r.project_id = s.project_id AND r.org_id = s.org_id
+               AND r.actor_id = %s AND r.role = ANY(%s::text[])
+           ) ORDER BY s.created_at DESC, s.id""", (*params, list(CAPABILITY_ROLES["view"])),
     ).fetchall()
     return {"drafts": drafts, "projects": projects, "assistants": assistants, "shares": shares}
 
 
 def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
     grants = tx.execute(
-        """SELECT g.*, a.display_name, a.slug AS assistant_slug, a.enabled, p.tool_call_limit,
-                  p.name AS project_name, p.slug AS project_slug,
+        """SELECT g.*, a.display_name, a.slug AS assistant_slug, a.enabled, p.frozen,
+                  coalesce(p.tool_call_limit, 0) AS tool_call_limit,
+                  coalesce(p.name, '已离开的项目') AS project_name, coalesce(p.slug, '—') AS project_slug,
                   g.expires_at <= statement_timestamp() AS expired,
                   g.revoked_at IS NULL AND g.expires_at > statement_timestamp() AS active
-           FROM private_grants AS g JOIN projects AS p ON p.id = g.project_id
+           FROM private_grants AS g LEFT JOIN projects AS p ON p.id = g.project_id AND p.org_id = g.org_id
+             AND EXISTS (SELECT 1 FROM project_role_assignments r WHERE r.project_id = g.project_id
+                         AND r.org_id = g.org_id AND r.actor_id = g.owner_id)
            JOIN actors AS a ON a.id = g.assistant_id WHERE g.draft_id = %s
            ORDER BY g.created_at DESC, g.id""", (draft_id,),
     ).fetchall()
@@ -186,6 +205,8 @@ def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
             row["blocked_reason"] = None if row is current else reason or "已被替代"
             if not row["enabled"]:
                 row["blocked_reason"] = "助理已停用"
+            elif row["frozen"]:
+                row["blocked_reason"] = "项目已冻结"
     return grants
 
 
@@ -213,7 +234,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                 grants = _grant_history(tx, draft_id)
                 if project_id is not None:
                     with _access(tx, actor, "share.preview", draft_id, project_id):
-                        project = project_scope(tx, actor.org_id, actor.id, project_id)
+                        project = project_scope(tx, actor.org_id, actor.id, project_id, "share")
                         selection = selected_fields(fields or [])
                     command = Command.prepare(actor, uuid4(), "share.publish",
                                               [draft_id, project_id, draft["version"], selection])
@@ -236,7 +257,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                      technical_agreement: Annotated[str, Form(max_length=4000)] = "",
                      private_note: Annotated[str, Form(max_length=4000)] = "", csrf_token: Csrf = None):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             if not goal.strip():
                 raise HTTPException(422, "请填写草稿目标")
             actor = session.actor
@@ -264,7 +285,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                      fields: Annotated[list[str] | None, Form()] = None,
                      decision: Annotated[Literal["allow", "deny"], Form()] = "allow", csrf_token: Csrf = None):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             actor = session.actor
             with _access(tx, actor, "grant.create", draft_id, project_id):
                 draft = owned_draft(tx, actor, draft_id, exclusive=True)
@@ -272,16 +293,24 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                 command = Command.prepare(actor, command_id, "grant.create", [
                     draft_id, project_id, assistant_id, expected_version, selection, minutes, call_limit, decision,
                 ])
-                if command.replay(tx) is None:
+                project = project_scope(tx, actor.org_id, actor.id, project_id, "share")
+                assistant = tx.execute(
+                    """SELECT id, version FROM actors WHERE id = %s AND org_id = %s AND owner_id = %s
+                         AND kind = 'personal' AND enabled FOR SHARE""",
+                    (assistant_id, actor.org_id, actor.id),
+                ).fetchone()
+                if assistant is None:
+                    raise PolicyDenied("recipient_unavailable", missing=True)
+                receipt = command.receipt(tx)
+                if receipt is not None:
+                    if not tx.execute(
+                        """SELECT 1 FROM private_grants WHERE id = %s AND version = %s
+                           AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE""",
+                        (receipt["result_id"], receipt["result_version"]),
+                    ).fetchone():
+                        raise PolicyDenied("grant_unavailable")
+                else:
                     expect_version(draft["version"], expected_version)
-                    project = project_scope(tx, actor.org_id, actor.id, project_id)
-                    assistant = tx.execute(
-                        """SELECT id, version FROM actors WHERE id = %s AND org_id = %s AND owner_id = %s
-                             AND kind = 'personal' AND enabled FOR SHARE""",
-                        (assistant_id, actor.org_id, actor.id),
-                    ).fetchone()
-                    if assistant is None:
-                        raise PolicyDenied("recipient_unavailable", missing=True)
                     if decision == "allow" and call_limit > project["tool_call_limit"]:
                         raise PolicyDenied("project_budget_exceeded")
                     if decision == "allow":
@@ -301,7 +330,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                          PERSONAL_MODEL, selection, decision, call_limit, timedelta(minutes=minutes)),
                     ).fetchone()
                     command.record(tx, row["id"], row["version"], {
-                        "role": project["role"], "project_id": str(project_id), "project_version": project["version"],
+                        "roles": project["roles"], "project_id": str(project_id), "project_version": project["version"],
                         "actor_version": session.actor_version, "membership_id": str(project["membership_id"]),
                         "org_membership_version": session.membership_version,
                         "recipient_version": assistant["version"],
@@ -313,18 +342,18 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                      draft_id: Annotated[UUID, Form()], project_id: Annotated[UUID, Form()], fields: Fields,
                      preview_token: Annotated[str, Form(max_length=64)], csrf_token: Csrf = None):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             actor = session.actor
             with _access(tx, actor, "share.publish", draft_id, project_id):
                 proof = PublicationProof(request.cookies.get(SESSION_COOKIE), command_id, expected_version, preview_token)
-                publish(tx, actor, draft_id, fields, project_id, proof=proof)
+                _publish_locked(tx, session, draft_id, fields, project_id, proof)
         return _draft_page(draft_id)
 
     @app.post("/grants/{grant_id}/revoke")
     def revoke_grant(request: Request, grant_id: UUID, command_id: CommandID, expected_version: Version,
                      csrf_token: Csrf = None):
         with app.state.transaction() as tx:
-            session = check_write(tx, request, csrf_token, lock=True)
+            session = check_org_write(tx, request, csrf_token)
             actor = session.actor
             with _access(tx, actor, "grant.revoke", grant_id):
                 command = Command.prepare(actor, command_id, "grant.revoke", [grant_id, expected_version])

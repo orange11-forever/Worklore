@@ -35,28 +35,34 @@ def build_shell(
     org = next((item for item in orgs if actor and item.id == str(actor.org_id)), None)
     project_rows = tx.execute(
         """
-        SELECT p.id, p.name, m.role
-        FROM project_members AS m
-        JOIN projects AS p ON p.id = m.project_id
-        WHERE m.actor_id = %s AND m.org_id = %s
+        SELECT p.id, p.name, p.slug, array_agg(r.role ORDER BY r.role) AS roles
+        FROM project_role_assignments AS r
+        JOIN projects AS p ON p.id = r.project_id AND p.org_id = r.org_id
+        WHERE r.actor_id = %s AND r.org_id = %s
+        GROUP BY p.id
         ORDER BY p.name, p.id
         """,
         (actor.id, actor.org_id),
     ).fetchall() if org else []
+    project_names = Counter(row["name"] for row in project_rows)
     projects = tuple(
-        NavProject(id=str(row["id"]), name=row["name"], sections=("overview",))
+        NavProject(
+            id=str(row["id"]),
+            name=row["name"] if project_names[row["name"]] == 1 else f"{row['name']} · @{row['slug']}",
+            sections=("overview", "members", "agents") if "owner" in row["roles"] else ("overview",),
+        )
         for row in project_rows
     )
     entries = {"account", "org.create", "org.join"}
     if org:
-        entries.update(("inbox", "private"))
+        entries.update(("inbox", "private", "org.members"))
         if session.is_admin:
-            entries.update(("org.agents", "org.invitations"))
+            entries.update(("org.agents", "org.invitations", "project.create"))
     project_roles: tuple[str, ...] = ()
     if project_id is not None:
         for row in project_rows:
             if row["id"] == project_id:
-                project_roles = (row["role"],)
+                project_roles = tuple(row["roles"])
                 break
 
     return Shell(

@@ -12,6 +12,14 @@ DRAFT_READ = "draft.read"
 PREPARE_BRIEF = "prepare_brief"
 PERSONAL_MODEL = "personal_model"
 SHAREABLE = {"goal": "目标", "checks": "验收项", "technical_agreement": "技术约定"}
+CAPABILITY_ROLES = {
+    "view": ("owner", "technical", "collaborator", "reviewer", "observer"),
+    "share": ("owner", "technical", "collaborator"),
+    "manage_members": ("owner",),
+    "manage_agents": ("owner",),
+    "technical": ("technical",),
+    "review": ("reviewer",),
+}
 
 
 class PolicyDenied(HTTPException):
@@ -35,31 +43,72 @@ def selected_fields(fields: list[str]) -> list[str]:
     return [field for field in SHAREABLE if field in fields]
 
 
-def project_scope(tx: Tx, org_id: UUID, owner_id: UUID, project_id: UUID):
-    row = tx.execute(
-        """SELECT p.name, p.slug, p.version, p.tool_call_limit, m.role, m.membership_id
-           FROM projects AS p JOIN project_members AS m ON m.project_id = p.id AND m.org_id = p.org_id
-           WHERE p.id = %s AND p.org_id = %s AND m.actor_id = %s
-             AND m.role IN ('owner', 'technical') FOR SHARE OF p, m""",
-        (project_id, org_id, owner_id),
-    ).fetchone()
-    if row is None:
+def lock_sharing_scope(tx: Tx, org_id: UUID) -> None:
+    # A direct assistant command can share a command ID with a management
+    # request. Wait before taking draft, project or command locks, not after.
+    if not tx.execute("SELECT id FROM organizations WHERE id = %s FOR SHARE", (org_id,)).fetchone():
         raise PolicyDenied("project_unavailable", missing=True)
-    return row
 
 
-def _lock_owner_account(tx: Tx, org_id: UUID, owner_id: UUID) -> UUID:
-    # Profile writes lock the account before updating actors. Lock only the
-    # account here, then recheck its membership under the draft query's locks.
+def _lock_owner_account(tx: Tx, org_id: UUID, owner_id: UUID, *, reason: str = "draft_unavailable") -> UUID:
+    # Profile writes start at the account, while suspension locks the membership
+    # before disabling its actors. Follow that order before touching any draft.
     row = tx.execute(
         """SELECT c.id FROM accounts c JOIN org_memberships m ON m.account_id = c.id
            WHERE m.org_id = %s AND m.actor_id = %s AND m.status = 'active' AND c.enabled
            FOR SHARE OF c""",
         (org_id, owner_id),
     ).fetchone()
-    if row is None:
-        raise PolicyDenied("draft_unavailable", missing=True)
+    if row is None or not tx.execute(
+        """SELECT 1 FROM org_memberships WHERE org_id = %s AND actor_id = %s
+           AND account_id = %s AND status = 'active' FOR SHARE""",
+        (org_id, owner_id, row["id"]),
+    ).fetchone():
+        raise PolicyDenied(reason, missing=True)
     return row["id"]
+
+
+def active_human(tx: Tx, org_id: UUID, actor_id: UUID) -> dict:
+    account_id = _lock_owner_account(tx, org_id, actor_id, reason="member_unavailable")
+    member = tx.execute(
+        """SELECT m.id AS membership_id, m.account_id, m.role, m.version, a.version AS actor_version
+           FROM org_memberships m JOIN actors a ON a.id = m.actor_id AND a.org_id = m.org_id
+           WHERE m.org_id = %s AND m.actor_id = %s AND m.account_id = %s
+             AND m.status = 'active' AND a.kind = 'human' AND a.enabled FOR SHARE OF m, a""",
+        (org_id, actor_id, account_id),
+    ).fetchone()
+    if member is None:
+        raise PolicyDenied("member_unavailable", missing=True)
+    return member
+
+
+def project_scope(tx: Tx, org_id: UUID, owner_id: UUID, project_id: UUID, capability: str = "view") -> dict:
+    member = active_human(tx, org_id, owner_id)
+    # Read assignments *after* obtaining the project lock. A concurrent role
+    # change may have committed while this statement waited for its version.
+    project = tx.execute(
+        """SELECT id, name, slug, version, tool_call_limit, frozen
+           FROM projects WHERE id = %s AND org_id = %s FOR SHARE""", (project_id, org_id),
+    ).fetchone()
+    if project is None:
+        raise PolicyDenied("project_unavailable", missing=True)
+    assigned = tx.execute(
+        """SELECT m.membership_id, r.role FROM project_members m
+           JOIN project_role_assignments r USING (project_id, actor_id, org_id)
+           WHERE m.project_id = %s AND m.org_id = %s AND m.actor_id = %s
+           ORDER BY r.role FOR SHARE OF m, r""", (project_id, org_id, owner_id),
+    ).fetchall()
+    if not assigned:
+        raise PolicyDenied("project_unavailable", missing=True)
+    roles = [r["role"] for r in assigned]
+    if not set(roles).intersection(CAPABILITY_ROLES.get(capability, ())):
+        raise PolicyDenied("project_capability_required")
+    if project["frozen"] and capability != "view":
+        raise HTTPException(409, "项目负责人已停用，恢复负责人身份后才能继续操作")
+    return project | {
+        "roles": roles, "membership_id": assigned[0]["membership_id"], "org_role": member["role"],
+        "org_membership_version": member["version"], "actor_version": member["actor_version"],
+    }
 
 
 def owned_draft(tx: Tx, owner: Actor, draft_id: UUID, *, exclusive: bool = False):
@@ -104,6 +153,7 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
     if (command_id is None) != (expected_version is None):
         raise HTTPException(422, "重试读取时请同时提供操作编号和草稿版本")
 
+    lock_sharing_scope(tx, actor.org_id)
     account_id = _lock_owner_account(tx, actor.org_id, actor.owner_id)
     draft = tx.execute(
         """SELECT d.version FROM private_drafts AS d
@@ -120,8 +170,8 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
         raise PolicyDenied("draft_unavailable", missing=True)
     version = draft["version"] if expected_version is None else expected_version
     command = Command.prepare(actor, command_id or uuid4(), action, [resource_id, project_id, version])
+    project = project_scope(tx, actor.org_id, actor.owner_id, project_id, "share")
     receipt = command.receipt(tx)
-    project = project_scope(tx, actor.org_id, actor.owner_id, project_id)
     expect_version(draft["version"], version)
 
     grants = tx.execute(
@@ -149,13 +199,16 @@ def _delegated_read(tx: Tx, actor: Actor, action: str, resource_id: UUID, projec
     if values is None:
         raise PolicyDenied("grant_unavailable")
     authority = {
-        "role": project["role"], "membership_id": str(project["membership_id"]),
+        "roles": project["roles"], "membership_id": str(project["membership_id"]),
         "project_id": str(project_id), "draft_id": str(resource_id), "draft_version": version,
         "purpose": PREPARE_BRIEF, "tool": PERSONAL_MODEL, "fields": sorted(values),
         "values_digest": sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
     }
     if receipt:
-        if any(receipt["authority"].get(key) != value for key, value in authority.items()):
+        snapshot = receipt["authority"]
+        if "roles" not in snapshot and "role" in snapshot:
+            snapshot = snapshot | {"roles": [snapshot["role"]]}
+        if any(snapshot.get(key) != value for key, value in authority.items()):
             raise PolicyDenied("grant_context_changed")
         return grant["id"], values
 

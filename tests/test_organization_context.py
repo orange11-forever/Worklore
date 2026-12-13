@@ -61,7 +61,9 @@ def test_empty_single_many(case):
         ).fetchall()
         assert member == [{"account_id": account, "role": "owner", "status": "active",
                            "kind": "human", "name": "同名工作组"}]
-        assert tx.execute("SELECT count(*) AS n FROM actors WHERE org_id=%s", (first,)).fetchone()["n"] == 1
+        assert tx.execute(
+            "SELECT kind FROM actors WHERE org_id=%s ORDER BY kind", (first,)
+        ).fetchall() == [{"kind": "human"}, {"kind": "personal"}]
     second_client, single = login()
     assert single.url.path == "/inbox" and selected(single) == first
     second = create(second_client, "同名工作组")

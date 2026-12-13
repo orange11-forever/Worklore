@@ -10,9 +10,24 @@ from worklore.db import Tx
 from worklore.identity.accounts import Actor, authenticate, hash_password
 
 __all__ = [
-    "LOGIN_AGE", "LOGIN_COOKIE", "SESSION_AGE", "SESSION_COOKIE", "Actor", "Session",
-    "check_account_write", "check_write", "close_session", "current_actor", "find_account_session",
-    "find_session", "find_session_by_id", "hash_password", "matches_csrf", "open_session",
+    "LOGIN_AGE",
+    "LOGIN_COOKIE",
+    "SESSION_AGE",
+    "SESSION_COOKIE",
+    "Actor",
+    "Session",
+    "check_account_write",
+    "check_org_write",
+    "check_write",
+    "close_session",
+    "current_actor",
+    "find_account_session",
+    "find_session",
+    "find_session_by_id",
+    "hash_password",
+    "lock_organization",
+    "matches_csrf",
+    "open_session",
 ]
 
 SESSION_COOKIE = "worklore_session"
@@ -57,6 +72,16 @@ def open_session(tx: Tx, username: str, password: str, previous: str | None) -> 
     if account_id is None:
         return None
 
+    # Suspension and departure lock selected sessions before the membership.
+    # Finish replacing the old session in that order and leave busy cleanup
+    # rows for the next login rather than waiting on another user's session.
+    close_session(tx, previous)
+    tx.execute(
+        """DELETE FROM sessions WHERE token_hash IN (
+               SELECT token_hash FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP
+               ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
+           )"""
+    )
     choices = tx.execute(
         """SELECT a.id FROM org_memberships m JOIN actors a ON a.id = m.actor_id AND a.org_id = m.org_id
            WHERE m.account_id = %s AND m.status = 'active' AND a.kind = 'human' AND a.enabled
@@ -64,8 +89,6 @@ def open_session(tx: Tx, username: str, password: str, previous: str | None) -> 
     ).fetchall()
     actor_id = choices[0]["id"] if len(choices) == 1 else None
     token = token_urlsafe(32)
-    tx.execute("DELETE FROM sessions WHERE expires_at <= CURRENT_TIMESTAMP")
-    close_session(tx, previous)
     tx.execute(
         """
         INSERT INTO sessions (token_hash, account_id, actor_id, csrf_token, expires_at)
@@ -150,3 +173,22 @@ def check_write(tx: Tx, request: Request, csrf_token: str | None, *, lock: bool 
     if getattr(request.state, "context_version", None) is None:
         raise HTTPException(422, "缺少组织版本，请刷新后重试")
     return session
+
+
+def lock_organization(tx: Tx, org_id: UUID) -> None:
+    """Serialize membership and role changes without blocking foreign-key checks."""
+    if not tx.execute(
+        "SELECT id FROM organizations WHERE id = %s FOR NO KEY UPDATE", (org_id,),
+    ).fetchone():
+        raise HTTPException(404, "组织不可用")
+
+
+def check_org_write(tx: Tx, request: Request, csrf_token: str | None) -> Session:
+    # Resolve the scope before taking row locks. Another administrator may be
+    # changing this very membership or invalidating its sessions.
+    original = check_write(tx, request, csrf_token, lock=False)
+    lock_organization(tx, original.actor.org_id)
+    current = check_write(tx, request, csrf_token, lock=True)
+    if current.actor != original.actor:
+        raise HTTPException(409, "组织身份已变更，请刷新后重试")
+    return current

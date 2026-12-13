@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "components/data.html" import role_chips %}
+{% from "components/feedback.html" import empty_state %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/identity.html" import nameplate %}
+{% from "components/status.html" import status_chip %}
+
+{% block title %}组织智能体 · {{ shell.org.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<span>{{ shell.org.name }}</span>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">组织智能体</span>
+{% endblock %}
+
+{% macro editor(agent=none) %}
+{% set key = agent.id if agent else 'new' %}
+<form class="wl-form" action="/org/agents{% if agent %}/{{ agent.id }}{% endif %}" method="post">
+  {{ account_fields(shell, uuid4(), agent.version if agent else 1) }}
+  <div class="wl-form__row">
+    <div class="wl-stack">
+      <label for="agent-name-{{ key }}">展示名</label>
+      <input class="wl-input" id="agent-name-{{ key }}" name="display_name" maxlength="64" required
+             autocomplete="off" value="{{ agent.display_name if agent else '' }}">
+    </div>
+    <div class="wl-stack">
+      <label for="agent-model-{{ key }}">模型别名</label>
+      <select class="wl-select" id="agent-model-{{ key }}" name="model_alias">
+        {% for alias, label in models.items() %}
+        <option value="{{ alias }}"{% if agent and agent.model_alias == alias %} selected{% endif %}>{{ label }} · {{ alias }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <fieldset class="wl-fieldset">
+    <legend>能力（至少一项）</legend>
+    {{ role_chips(agent.capabilities if agent else [], 'capabilities', capabilities.items()) }}
+  </fieldset>
+  <fieldset class="wl-fieldset">
+    <legend>工具范围（选填）</legend>
+    {{ role_chips(agent.tools if agent else [], 'tools', tools.items()) }}
+  </fieldset>
+  <div class="wl-actions">
+    <label class="wl-check-item">
+      <input type="checkbox" name="enabled" value="true"{% if not agent or agent.enabled %} checked{% endif %}>启用
+    </label>
+    <button class="wl-btn wl-btn--primary" type="submit" data-write>{{ '保存配置' if agent else '新建智能体' }}</button>
+  </div>
+  {% if agent %}
+  <p class="wl-muted">停用或取消能力会收回相应的项目授权。恢复后需由项目负责人重新分配。</p>
+  {% endif %}
+</form>
+{% endmacro %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>组织智能体</h1>
+    <p class="wl-muted">这里设置组织允许的能力和工具。项目负责人可在各项目中分配能力。</p>
+  </header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  <section class="wl-panel" aria-labelledby="agent-create">
+    <h2 id="agent-create">新建智能体</h2>
+    {{ editor() }}
+  </section>
+  <section class="wl-panel" aria-labelledby="agent-list">
+    <h2 id="agent-list">共享智能体 · {{ agents|length }}</h2>
+    {% for agent in agents %}
+    <article class="wl-grant-row" data-agent-id="{{ agent.id }}">
+      <div class="wl-grant-row__head">
+        <h3>{{ nameplate(agent) }} <span class="wl-muted">#{{ agent.id.hex[:8] }}</span></h3>
+        {% if not agent.enabled %}{{ status_chip('neutral', '已停用') }}
+        {% elif not agent.capabilities %}{{ status_chip('warn', '待配置') }}
+        {% else %}{{ status_chip('ok', '已启用') }}{% endif %}
+      </div>
+      <p class="wl-muted">
+        {% for code in agent.capabilities %}{{ capabilities[code] }}{% if not loop.last %}、{% endif %}{% else %}尚未配置能力{% endfor %}
+        · {{ agent.model_alias }} · 在我可见的 {{ agent.project_count }} 个项目中使用
+      </p>
+      <details>
+        <summary>编辑配置</summary>
+        {{ editor(agent) }}
+      </details>
+      {% if agent.enabled %}
+      <details>
+        <summary>停用智能体</summary>
+        <form class="wl-actions" action="/agents/{{ agent.id }}/disable" method="post">
+          {{ account_fields(shell, uuid4(), agent.version) }}
+          <p class="wl-muted">停用将立即收回所有项目授权，重新启用后需再次分配。</p>
+          <button class="wl-btn wl-btn--danger" type="submit" aria-label="停用{{ agent.display_name }}" data-write>确认停用</button>
+        </form>
+      </details>
+      {% endif %}
+    </article>
+    {% else %}
+    {{ empty_state("组织里还没有共享智能体。可先创建一名协调、研发或测试智能体。") }}
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

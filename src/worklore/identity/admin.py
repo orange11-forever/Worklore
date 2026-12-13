@@ -4,9 +4,15 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
+from worklore.agents.registry import revoke_agent_access
 from worklore.db import Tx
 from worklore.identity.commands import command_conflict, command_lock
-from worklore.identity.session import Session, find_session_by_id
+from worklore.identity.policy import project_scope
+from worklore.identity.session import Session, find_session_by_id, lock_organization
+
+
+def can_set_limit(session: Session, project: dict) -> bool:
+    return session.is_admin and not project["frozen"] and bool({"owner", "technical"}.intersection(project["roles"]))
 
 
 def apply_admin_command(
@@ -18,6 +24,9 @@ def apply_admin_command(
     expected_version: int,
     tool_call_limit: int | None = None,
 ) -> None:
+    if session.actor is None:
+        raise HTTPException(403, "请先选择组织")
+    lock_organization(tx, session.actor.org_id)
     current = find_session_by_id(tx, session.session_id, lock=True)
     if current is None or current.account_id != session.account_id or not current.is_admin:
         raise HTTPException(403, "需要组织管理员权限")
@@ -26,6 +35,12 @@ def apply_admin_command(
 
     actor = current.actor
     action = "disable_agent" if tool_call_limit is None else "set_project_limit"
+    if action == "set_project_limit":
+        project = project_scope(tx, actor.org_id, actor.id, target_id)
+        if project["frozen"]:
+            raise HTTPException(409, "项目已冻结，请先恢复负责人身份")
+        if not can_set_limit(current, project):
+            raise HTTPException(403, "调整上限需要项目负责人或技术负责人权限")
     payload = json.dumps([action, str(target_id), expected_version, tool_call_limit])
     digest = sha256(payload.encode("ascii")).hexdigest()
     command_lock(tx, actor.org_id, command_id)
@@ -68,6 +83,9 @@ def apply_admin_command(
         if tx.execute(lookup, (target_id, actor.org_id)).fetchone() is None:
             raise HTTPException(404, "指定对象不可用")
         raise HTTPException(409, "设置已更新，请刷新后重试")
+
+    if action == "disable_agent":
+        revoke_agent_access(tx, actor.org_id, target_id)
 
     tx.execute(
         """

@@ -1,9 +1,53 @@
+from concurrent.futures import ThreadPoolExecutor
 from secrets import token_urlsafe
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_relogin_does_not_deadlock_a_suspension(case, expired):
+    from worklore.identity.session import (
+        SESSION_COOKIE,
+        find_account_session,
+        find_session,
+        open_session,
+    )
+    from worklore.organizations.members import change_member
+
+    assert case.login("lin").status_code == 303
+    assert case.login("chen").status_code == 303
+    previous = case.clients["chen"].cookies[SESSION_COOKIE]
+    with case.app.state.transaction() as tx:
+        admin = find_session(tx, case.clients["lin"].cookies[SESSION_COOKIE]).actor
+        member = tx.execute(
+            """SELECT m.* FROM org_memberships m JOIN accounts c ON c.id=m.account_id WHERE c.login='chen'"""
+        ).fetchone()
+        if expired:
+            tx.execute("UPDATE sessions SET expires_at=clock_timestamp() WHERE actor_id=%s", (member["actor_id"],))
+
+    with case.app.state.transaction() as login, ThreadPoolExecutor(max_workers=1) as pool:
+        with case.app.state.transaction() as manager:
+            manager.execute("SELECT 1 FROM sessions WHERE actor_id=%s FOR UPDATE", (member["actor_id"],))
+            pending = pool.submit(open_session, login, "chen", case.passwords["chen"], previous)
+            deadline = monotonic() + 10
+            while not manager.execute(
+                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s)) AS blocked", (login.info.backend_pid,),
+            ).fetchone()["blocked"]:
+                if pending.done():
+                    pending.result()
+                    pytest.fail("Re-login did not wait for the previous session")
+                assert monotonic() < deadline, "Re-login never reached the session lock"
+                sleep(0.01)
+            # If login already holds the membership lock, an ordinary suspension
+            # would now deadlock. Fail immediately instead of waiting for PostgreSQL.
+            manager.execute("SELECT 1 FROM org_memberships WHERE id=%s FOR NO KEY UPDATE NOWAIT", (member["id"],))
+            change_member(manager, admin, member["id"], "suspend", member["version"])
+        replacement = find_account_session(login, pending.result(timeout=5))
+        assert replacement is not None and replacement.actor is None
 
 
 def test_two_sessions(case):
@@ -64,9 +108,9 @@ def test_seed_preserves_passwords_and_ownership(case):
             ORDER BY owner.slug
             """
         ).fetchall()
-        assert [row["owner_slug"] for row in rows] == ["chen", "lin"]
+        assert [row["owner_slug"] for row in rows] == ["chen", "guest", "lin"]
         assert all(row["actor_id"] is None for row in rows)
-        assert tx.execute("SELECT count(*) AS count FROM actors").fetchone()["count"] == 8
+        assert tx.execute("SELECT count(*) AS count FROM actors").fetchone()["count"] == 9
     assert case.login("lin").status_code == 303
     assert case.login("chen").status_code == 303
 
@@ -97,7 +141,9 @@ def test_administration_requires_csrf_and_org_role(case):
         project = tx.execute(
             "SELECT tool_call_limit, version FROM projects WHERE id = %s", (project_id,)
         ).fetchone()
-        assert project == {"tool_call_limit": 12, "version": 2}
+        # Both the limit change and the disabled executor invalidate project forms.
+        assert project == {"tool_call_limit": 12, "version": 3}
+        assert not tx.execute("SELECT 1 FROM project_members WHERE actor_id = %s", (agent_id,)).fetchone()
         agent = tx.execute("SELECT enabled, version FROM actors WHERE id = %s", (agent_id,)).fetchone()
         assert agent == {"enabled": False, "version": 2}
         assert tx.execute("SELECT count(*) AS count FROM identity_commands").fetchone()["count"] == 2

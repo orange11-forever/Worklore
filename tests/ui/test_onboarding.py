@@ -17,12 +17,12 @@ def empty_server(fresh_dsn, monkeypatch):
         yield url
 
 
-def signup(page, url, login):
+def signup(page, url, login, display_name="小周"):
     password = token_urlsafe(24)
     page.goto(url)
     page.locator('a[href="/register"]').click()
     page.locator('[name="username"]').fill(login)
-    page.locator('[name="display_name"]').fill("小周")
+    page.locator('[name="display_name"]').fill(display_name)
     page.locator('[name="password"]').fill(password)
     page.locator('form[action="/accounts"] button').click()
     page.wait_for_url("**/?registered=1")

@@ -78,9 +78,14 @@ def authenticate(tx: Tx, login: str, password: str) -> UUID | None:
 
 
 def add_member(tx: Tx, account_id: UUID, org_id: UUID, role: str, *, slug: str | None = None) -> UUID:
+    # Registry uses Actor for authorization. Load it after the identity module
+    # has initialized so both account creation and invitations use this path.
+    from worklore.agents.registry import ensure_assistant
+    from worklore.identity.session import lock_organization
+
     if role not in {"owner", "admin", "member"}:
         raise HTTPException(422, "组织角色无效")
-    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"member/{account_id}/{org_id}",))
+    lock_organization(tx, org_id)
     account = tx.execute(
         "SELECT display_name FROM accounts WHERE id = %s AND enabled FOR SHARE", (account_id,),
     ).fetchone()
@@ -95,15 +100,17 @@ def add_member(tx: Tx, account_id: UUID, org_id: UUID, role: str, *, slug: str |
         if member["status"] != "active" or not member["enabled"]:
             raise HTTPException(403, "组织身份已停用")
         return member["id"]
-    row = tx.execute(
-        """WITH actor AS (
-               INSERT INTO actors (org_id, kind, slug, display_name)
-               VALUES (%s, 'human', %s, %s) RETURNING id, org_id
-           )
-           INSERT INTO org_memberships (account_id, org_id, actor_id, role)
-           SELECT %s, org_id, id, %s FROM actor RETURNING id""",
-        (org_id, slug or f"member-{uuid4().hex}", account["display_name"], account_id, role),
-    ).fetchone()
+    with tx.transaction():
+        row = tx.execute(
+            """WITH actor AS (
+                   INSERT INTO actors (org_id, kind, slug, display_name)
+                   VALUES (%s, 'human', %s, %s) RETURNING id, org_id
+               )
+               INSERT INTO org_memberships (account_id, org_id, actor_id, role)
+               SELECT %s, org_id, id, %s FROM actor RETURNING id, actor_id""",
+            (org_id, slug or f"member-{uuid4().hex}", account["display_name"], account_id, role),
+        ).fetchone()
+        ensure_assistant(tx, Actor(row["actor_id"], org_id, "human", None))
     return row["id"]
 
 
