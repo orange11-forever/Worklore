@@ -34,6 +34,8 @@ packages = ["src/worklore"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "migrations" = "worklore/migrations"
+"runner" = "worklore/runner"
+"examples/task-board" = "worklore/examples/task-board"
 "docs/brand/worklore-logo.svg" = "worklore/static/brand/worklore-logo.svg"
 "docs/brand/worklore-mark.svg" = "worklore/static/brand/worklore-mark.svg"
 

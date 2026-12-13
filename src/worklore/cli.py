@@ -22,6 +22,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="执行 PostgreSQL 数据库迁移")
     commands.add_parser("seed-pilot", help="交互创建试点组织与账号")
+    commands.add_parser("runner-build", help="构建 WL-128 检查镜像")
     worker = commands.add_parser("worker", help="投递交接、领取任务并续租")
     worker.add_argument("--once", action="store_true", help="最多处理一项任务后退出")
     web = commands.add_parser("web", help="启动本地网页")
@@ -32,6 +33,10 @@ def main() -> None:
         if args.command == "migrate":
             applied = migrate()
             print("已执行 " + "、".join(applied) if applied else "数据库已是最新版本。")
+        elif args.command == "runner-build":
+            from worklore.verification.runner import build_image
+
+            build_image()
         elif args.command == "worker":
             from worklore.agents.providers import ChatCompletionsModel
             from worklore.worker import run

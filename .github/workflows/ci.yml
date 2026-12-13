@@ -56,6 +56,8 @@ jobs:
           node --check src/worklore/static/ui/worklore.js
       - name: Install headless Chromium
         run: uv run --locked playwright install --with-deps --only-shell chromium
+      - name: Build the isolated Node 22 runner
+        run: uv run --locked worklore runner-build
       - name: Run the full suite against PostgreSQL
         run: uv run --locked pytest -q -ra --strict-markers
       - name: Verify installed wheel and packaged resources
