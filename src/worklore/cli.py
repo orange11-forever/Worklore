@@ -22,6 +22,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="执行 PostgreSQL 数据库迁移")
     commands.add_parser("seed-pilot", help="交互创建试点组织与账号")
+    worker = commands.add_parser("worker", help="投递交接、领取任务并续租")
+    worker.add_argument("--once", action="store_true", help="最多处理一项任务后退出")
     web = commands.add_parser("web", help="启动本地网页")
     web.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -30,6 +32,11 @@ def main() -> None:
         if args.command == "migrate":
             applied = migrate()
             print("已执行 " + "、".join(applied) if applied else "数据库已是最新版本。")
+        elif args.command == "worker":
+            from worklore.agents.providers import ChatCompletionsModel
+            from worklore.worker import run
+
+            run(transaction, ChatCompletionsModel(), once=args.once)
         elif args.command == "seed-pilot":
             lin_password = read_password("林悦（lin）")
             chen_password = read_password("陈舟（chen）")

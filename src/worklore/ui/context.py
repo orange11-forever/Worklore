@@ -78,7 +78,7 @@ def build_shell(
         entries=frozenset(entries),
         current=current,
         project_roles=project_roles,
-        demo=False,
+        demo=bool(getattr(getattr(request.app.state, "model", None), "simulated", False)),
         context_version=session.context_version,
         context_scope=sha256(b"tabs:" + session.session_id).hexdigest()[:24],
     )

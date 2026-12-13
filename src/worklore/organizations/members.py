@@ -194,6 +194,9 @@ def _apply(tx: Tx, operator: Membership, target: Membership, action: str, expect
             (operator.org_id, operator.actor_id, operator.role, operator.version, target.id, target.account_id,
              action, target.role, target.status, result["role"], result["status"], result["version"]),
         )
+        if action in _REVOKE_ACCESS:
+            from worklore.tasks.control import invalidate_access
+            invalidate_access(tx, target.org_id)
         return Membership(**result)
 
 
