@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from worklore.agents.ports import ModelCall, ModelError, ModelPort, log_call
+from worklore.agents.runtime import fail, preparation, reserve_call
 from worklore.briefs.baseline import (
     Baseline,
     BaselineDraft,
@@ -25,6 +26,7 @@ from worklore.tasks.graph import (
     candidates,
     validate,
 )
+from worklore.tasks.handoff import complete
 
 
 class Proposal(BaseModel):
@@ -125,6 +127,9 @@ def run_proposal(request, csrf, brief_id, expected, command_id, *, shares=None, 
         expect_version(brief["version"], expected)
         agent, config = coordinator(tx, project["id"])
         alias = config["model_alias"]
+        lease = preparation(tx, agent, project["id"], role, brief_id, actor.id)
+        if not lease or not reserve_call(tx, lease, "project_read", command_id=command_id):
+            return dest
         if role == "baseline":
             call = _baseline_input(project["id"], shares, tx=tx, agent=agent, alias=alias)
         else:
@@ -156,7 +161,8 @@ def run_proposal(request, csrf, brief_id, expected, command_id, *, shares=None, 
         reason = "invalid_response"
     failure = None
     with app.transaction() as tx:
-        call_id = log_call(tx, agent, project["id"], call, attempt.result, reason=reason, simulated=attempt.simulated)
+        call_id = log_call(tx, agent, project["id"], call, attempt.result, reason=reason, simulated=attempt.simulated,
+                           task_id=lease.task_id)
         if reason:
             failure = HTTPException(409, "协调模型不可用或返回了无效提案。请检查模型配置后重新发起。")
         else:
@@ -171,7 +177,7 @@ def run_proposal(request, csrf, brief_id, expected, command_id, *, shares=None, 
                     if role == "baseline":
                         if call.inputs["shares"] != selected_copies(tx, actor.org_id, project["id"], shares):
                             raise HTTPException(409, "分享内容已变更")
-                        save_draft(tx, brief, proposal, shares, call_id)
+                        output_id = save_draft(tx, brief, proposal, shares, call_id)
                     else:
                         assignment.check(tx, actor.org_id, project["id"])
                         accept_graph(tx, proposal, call_id=call_id)
@@ -183,8 +189,13 @@ def run_proposal(request, csrf, brief_id, expected, command_id, *, shares=None, 
                              assignment.technical_owner),
                         )
                         tx.execute("UPDATE briefs SET version=version+1 WHERE id=%s", (brief_id,))
+                        output_id = call_id
+                    if not complete(tx, lease, output_id):
+                        raise HTTPException(409, "执行已经过期或被暂停")
             except HTTPException as exc:
                 failure = exc
+        if failure:
+            fail(tx, lease, "协调任务未能完成，请查看授权、配置或重试")
         tx.execute("UPDATE coordinator_runs SET status=%s,call_id=%s WHERE org_id=%s AND command_id=%s",
                    ("blocked" if failure else "completed", call_id, actor.org_id, command_id))
     if failure:

@@ -179,6 +179,7 @@ def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
     grants = tx.execute(
         """SELECT g.*, a.display_name, a.slug AS assistant_slug, a.enabled, p.frozen,
                   latest.draft_id AS generated_id, latest.status, latest.reason, latest.usage, latest.simulated,
+                  t.id AS task_id,t.version AS task_version,t.state AS task_state,t.tools_used,
                   coalesce(p.tool_call_limit, 0) AS tool_call_limit,
                   coalesce(p.name, '已离开的项目') AS project_name, coalesce(p.slug, '—') AS project_slug,
                   g.expires_at <= statement_timestamp() AS expired,
@@ -187,6 +188,8 @@ def _grant_history(tx: Tx, draft_id: UUID) -> list[dict]:
              AND EXISTS (SELECT 1 FROM project_role_assignments r WHERE r.project_id = g.project_id
                          AND r.org_id = g.org_id AND r.actor_id = g.owner_id)
            JOIN actors AS a ON a.id = g.assistant_id
+           LEFT JOIN tasks t ON t.kind='personal' AND t.resource_id=g.draft_id AND t.org_id=g.org_id
+                           AND t.project_id=p.id AND t.responsible_id=g.owner_id
            LEFT JOIN LATERAL (
              SELECT r.draft_id, c.status, c.reason, c.usage, c.simulated
              FROM personal_runs r JOIN model_calls c ON c.id=r.call_log_id AND c.org_id=r.org_id
@@ -385,5 +388,7 @@ def register_sharing(app: FastAPI, templates: Jinja2Templates) -> None:
                         version += 1
                         tx.execute("UPDATE private_grants SET revoked_at = clock_timestamp(), version = %s WHERE id = %s",
                                    (version, grant_id))
+                    from worklore.tasks.control import invalidate_access
+                    invalidate_access(tx, actor.org_id)
                     command.record(tx, grant_id, version, {"role": "draft_owner", "actor_version": session.actor_version})
         return _draft_page(grant["draft_id"])

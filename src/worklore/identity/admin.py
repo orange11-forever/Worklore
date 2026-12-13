@@ -86,6 +86,8 @@ def apply_admin_command(
 
     if action == "disable_agent":
         revoke_agent_access(tx, actor.org_id, target_id)
+        from worklore.tasks.control import invalidate_access
+        invalidate_access(tx, actor.org_id)
 
     tx.execute(
         """

@@ -101,11 +101,13 @@ def confirm_baseline(tx: Tx, actor: Actor, draft_id: UUID, expected_version: int
         (brief["id"], actor.id, row["id"], "confirmed" if row["version"] == 1 else "superseded"),
     )
     # Revoke pending effects without disturbing historical task outputs or reports.
-    tx.execute(
-        """UPDATE tasks SET state='cancelled',reason='需求已更新',version=version+1
-           WHERE brief_id=%s AND baseline_id IS NOT NULL AND state NOT IN ('done','cancelled')""",
+    from worklore.tasks.handoff import stop
+    for task in tx.execute(
+        """SELECT * FROM tasks WHERE brief_id=%s AND baseline_id IS NOT NULL
+           AND state NOT IN ('done','cancelled') FOR UPDATE""",
         (brief["id"],),
-    )
+    ).fetchall():
+        stop(tx, task, "cancelled", actor.id, "需求已更新")
     command.record(tx, row["id"], row["version"], {"membership_id": str(project["membership_id"]),
                                                   "draft": str(draft_id)})
     return Baseline.model_validate(row)

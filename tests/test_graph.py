@@ -44,10 +44,9 @@ def test_invalid_graph(case, error):
         nodes.append(nodes[0])
     else:
         nodes[0]["permissions"] = ["push"]
-    with pytest.raises((ValueError, HTTPException)):
-        with s.tx() as tx:
-            graph = TaskGraph(baseline_id=baseline["id"], nodes=nodes)
-            accept_graph(tx, graph)
+    with pytest.raises((ValueError, HTTPException)), s.tx() as tx:
+        graph = TaskGraph(baseline_id=baseline["id"], nodes=nodes)
+        accept_graph(tx, graph)
     assert s.one("SELECT count(*) n FROM tasks WHERE baseline_id IS NOT NULL")["n"] == 0
 
 

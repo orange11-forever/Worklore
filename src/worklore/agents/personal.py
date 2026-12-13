@@ -14,10 +14,12 @@ from worklore.agents.ports import (
     ModelResult,
     log_call,
 )
+from worklore.agents.runtime import fail, preparation, reserve_call
 from worklore.db import Tx, transaction
 from worklore.identity.accounts import Actor
 from worklore.identity.policy import PolicyDenied, read_delegated_fields, record_denial
-from worklore.identity.session import check_org_write
+from worklore.identity.session import check_org_write, lock_organization
+from worklore.tasks.handoff import Lease, complete
 
 
 @dataclass(frozen=True)
@@ -99,11 +101,12 @@ def _valid_output(output: dict, fields: tuple[str, ...]) -> bool:
 
 def _finish(
     tx: Tx, run: _Delegation, call: ModelCall, result: ModelResult | None, reason: str | None,
-    check_session: Callable[[Tx], None] | None, simulated: bool,
+    check_session: Callable[[Tx], None] | None, simulated: bool, lease: Lease,
 ) -> DraftPreview:
     actor = run.actor
     fields = tuple(sorted(call.inputs))
     generated = None
+    lock_organization(tx, actor.org_id)
     if reason is None:
         try:
             if check_session:
@@ -116,13 +119,19 @@ def _finish(
             reason = "authorization_changed"
             record_denial(tx, actor, "personal.write", reason, run.draft_id, run.project_id)
     if reason is None:
+        generated = uuid4()
+        if not complete(tx, lease, generated):
+            generated, reason = None, "authorization_changed"
+    if generated is not None:
         values = result.output
-        generated = tx.execute(
-            """INSERT INTO private_drafts (org_id, owner_id, goal, checks, technical_agreement, private_note)
-               VALUES (%s,%s,%s,%s,%s,'') RETURNING id""",
-            (actor.org_id, actor.owner_id, values.get("goal", "助理整理的项目资料"),
+        tx.execute(
+            """INSERT INTO private_drafts (id, org_id, owner_id, goal, checks, technical_agreement, private_note)
+               VALUES (%s,%s,%s,%s,%s,%s,'')""",
+            (generated, actor.org_id, actor.owner_id, values.get("goal", "助理整理的项目资料"),
              values.get("checks", ""), values.get("technical_agreement", "")),
-        ).fetchone()["id"]
+        )
+    else:
+        fail(tx, lease, reason)
     log_id = log_call(tx, actor, run.project_id, call, result, reason=reason, task_id=run.task_id, simulated=simulated)
     tx.execute(
         """UPDATE personal_runs SET call_log_id=%s, draft_id=%s
@@ -139,14 +148,25 @@ def draft_brief(
     check_session: Callable[[Tx], None] | None = None,
 ) -> DraftPreview:
     """Keep the provider outside both transactions so a revocation can win."""
+    command_id = command_id or uuid4()
     with transaction() as tx:
+        lock_organization(tx, actor.org_id)
         if check_session:
             check_session(tx)
-        prepared = _prepare(tx, actor, draft_id, project_id, command_id or uuid4(), expected_version,
-                            grant_id, task_id)
-        if isinstance(prepared, DraftPreview):
-            return prepared
-        run, call = prepared
+        prior = tx.execute("SELECT task_id FROM personal_runs WHERE org_id=%s AND command_id=%s",
+                           (actor.org_id, command_id)).fetchone()
+        if prior:
+            return _prepare(tx, actor, draft_id, project_id, command_id, expected_version,
+                            grant_id, prior["task_id"])
+        lease = preparation(tx, actor, project_id, "personal", draft_id, actor.owner_id)
+        if task_id and (not lease or task_id != lease.task_id):
+            raise PolicyDenied("task_unavailable")
+        permit = lease and reserve_call(tx, lease, "personal_model", command_id=command_id)
+        if permit:
+            run, call = _prepare(tx, actor, draft_id, project_id, command_id, expected_version,
+                                 grant_id, lease.task_id)
+    if not permit:
+        raise HTTPException(409, "助理任务暂停、执行中或额度不足，请查看委托记录")
     reason = None
     fields = tuple(call.inputs)
     try:
@@ -158,7 +178,7 @@ def draft_brief(
     except TimeoutError:
         result, reason = None, "timeout"
     with transaction() as tx:
-        return _finish(tx, run, call, result, reason, check_session, model.simulated)
+        return _finish(tx, run, call, result, reason, check_session, model.simulated, lease)
 
 
 def generated_scope(tx: Tx, owner: Actor, draft_id: UUID) -> dict | None:
@@ -190,12 +210,15 @@ def register_personal_routes(app: FastAPI) -> None:
         with app.state.transaction() as tx:
             owner = check_org_write(tx, request, csrf_token).actor
             grant = tx.execute(
-                """SELECT draft_id, project_id, assistant_id FROM private_grants
+                """SELECT draft_id, project_id, assistant_id,
+                          revoked_at IS NULL AND expires_at>clock_timestamp() AS active FROM private_grants
                    WHERE org_id=%s AND owner_id=%s AND id=%s AND decision='allow'""",
                 (owner.org_id, owner.id, grant_id),
             ).fetchone()
             if not grant:
                 raise PolicyDenied("grant_unavailable", missing=True)
+            if not grant["active"]:
+                raise PolicyDenied("grant_unavailable")
         actor = Actor(grant["assistant_id"], owner.org_id, "personal", owner.id)
 
         def check_session(tx: Tx) -> None:

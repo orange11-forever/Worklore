@@ -168,6 +168,24 @@ def test_revoked_during_model_request(personal):
     assert personal.run(grant).status_code == 403
 
 
+def test_owner_can_pause_during_last_grant_call(personal):
+    grant = personal.grant(limit=1)
+
+    class PauseModel(FakeModel):
+        def complete(self, call):
+            with personal.state.transaction() as tx:
+                task = tx.execute("SELECT * FROM tasks WHERE kind='personal'").fetchone()
+            page = personal.identity.clients["lin"].get("/private?draft_id=" + str(task["resource_id"]))
+            assert "暂停助理任务" in page.text
+            path = f"/tasks/{task['id']}/control"
+            assert personal.post("lin", path, expected_version=task["version"], reason="复核", action="pause").status_code == 303
+            return super().complete(call)
+
+    personal.state.model = PauseModel()
+    assert personal.run(grant).status_code == 303
+    assert personal.run_status() == "blocked" and personal.shares() == []
+
+
 def test_timeout_preserves_one_read_and_retry_uses_new_command(personal):
     grant = personal.grant()
 
@@ -191,6 +209,10 @@ def test_timeout_preserves_one_read_and_retry_uses_new_command(personal):
     actor = Actor(row["assistant_id"], row["org_id"], "personal", row["owner_id"])
     retry = draft_brief(actor, row["draft_id"], row["project_id"], FakeModel(), transaction=personal.state.transaction)
     assert retry.status == "completed" and retry.draft_id and retry.fields == ("goal",)
+    with personal.state.transaction() as tx:
+        assert tx.execute("SELECT tools_used FROM tasks WHERE kind='personal'").fetchone()["tools_used"] == 2
+        assert not tx.execute("SELECT * FROM task_events").fetchone()
+        assert tx.execute("SELECT count(DISTINCT task_id) n FROM model_calls").fetchone()["n"] == 1
     assert personal.shares() == []
 
 

@@ -27,6 +27,16 @@
       <button type="submit" class="wl-btn wl-btn--secondary" data-write>{{ '取消订阅' if brief.subscribed else '订阅更新' }}</button>
     </form>
   </div>
+  {% for prep in brief.preparations %}
+  <p>{{ labels[prep.kind] }} · {{ states[prep.state] }} · 已调用工具 {{ prep.tools_used }} 次 {{ prep.reason or '' }}</p>
+  {% if prep.state in ['paused','running'] %}
+  <form class="wl-form wl-form--inline" action="/tasks/{{ prep.id }}/control" method="post">
+    {{ account_fields(shell, uuid4(), prep.version) }}
+    <label>操作原因 <input name="reason" class="wl-input" maxlength="1000" required></label>
+    <button class="wl-btn wl-btn--secondary" name="action" value="{{ 'resume' if prep.state=='paused' else 'pause' }}" data-write>{{ '恢复' if prep.state=='paused' else '暂停' }}</button>
+  </form>
+  {% endif %}
+  {% endfor %}
   {% if brief.pending %}
     <h3>待确认基线</h3>
     {{ contents(brief.pending) }}

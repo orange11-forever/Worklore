@@ -163,6 +163,8 @@ def configure_agent(tx: Tx, manager: Actor, config: AgentConfig) -> UUID:
            capabilities = EXCLUDED.capabilities, model_alias = EXCLUDED.model_alias, tools = EXCLUDED.tools""",
         (manager.org_id, agent_id, capabilities, config.model_alias, tools),
     )
+    from worklore.tasks.control import invalidate_access
+    invalidate_access(tx, manager.org_id)
     return command.record(tx, agent_id, version, {
         "role": member["role"], "membership_version": member["version"], "actor_version": member["actor_version"],
         "capabilities": capabilities, "tools": tools, "enabled": config.enabled, "model_alias": config.model_alias,
@@ -205,6 +207,8 @@ def assign_agent(
         "UPDATE projects SET version = version + 1 WHERE org_id = %s AND id = %s RETURNING version",
         (owner.org_id, project_id),
     ).fetchone()["version"]
+    from worklore.tasks.control import invalidate_access
+    invalidate_access(tx, owner.org_id)
     command.record(tx, project_id, version, {
         "membership_id": str(project["membership_id"]), "roles": project["roles"],
         "project_version": project["version"], "agent_id": str(agent_id),

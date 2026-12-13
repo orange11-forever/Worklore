@@ -20,6 +20,67 @@
     <ol>{% for check in task.checks %}<li>{{ check }}</li>{% endfor %}</ol>
   </section>
   <section class="wl-panel">
+    <h2>执行记录</h2>
+    <p>第 {{ task.attempt }} 次接手 · 已用工具 {{ task.tools_used }} / {{ [task.tool_limit, project.tool_call_limit] | min }} 次</p>
+    {% for h in handoffs %}
+    <details class="wl-copy">
+      <summary>{{ h.sender }} → {{ h.target }} · {{ '已结束' if h.closed_at else '已接手' if h.claimed_at else '待接手' }}</summary>
+      <p>交接编号 {{ h.id }} · 剩余 {{ h.remaining }} 次</p>
+      <p>输入版本 {{ h.inputs | join('、') }}</p>
+    </details>
+    {% endfor %}
+    {% set actions = {'claimed':'接手任务','done':'完成任务','offered':'发出交接','cancelled':'取消','paused':'暂停','resumed':'恢复','blocked':'阻塞','reassign':'待改派','reassigned':'已改派','budget':'调整额度','rejected':'拒绝接手','handoff_timeout':'交接超时'} %}
+    {% for e in events %}
+    <p class="wl-copy">{{ e.created_at.strftime('%m-%d %H:%M UTC') }} · {{ e.display_name }} · {{ actions.get(e.event,e.event) }} {{ e.reason or '' }}</p>
+    {% endfor %}
+  </section>
+  {% if (manager or technical) and task.state not in ['cancelled','done'] %}
+  <section class="wl-panel">
+    <h2>任务管理</h2>
+    <form class="wl-form" method="post" action="/tasks/{{ task.id }}/control">
+      {{ account_fields(shell, uuid4(), task.version) }}
+      <label>操作原因 <input class="wl-input" name="reason" maxlength="1000" required></label>
+      <div class="wl-actions">
+        {% if task.state in ['paused','blocked'] %}
+          <button class="wl-btn wl-btn--primary" name="action" value="resume" data-write>恢复执行</button>
+        {% elif task.state != 'reassign' %}
+          <button class="wl-btn wl-btn--secondary" name="action" value="pause" data-write>暂停执行</button>
+        {% endif %}
+        {% if manager %}<button class="wl-btn wl-btn--secondary" name="action" value="cancel" data-write>取消任务</button>{% endif %}
+      </div>
+    </form>
+    {% if manager %}
+    <details>
+      <summary>调整额度</summary>
+      <form class="wl-form" method="post" action="/tasks/{{ task.id }}/control">
+        {{ account_fields(shell, uuid4(), task.version) }}
+        <input type="hidden" name="action" value="budget">
+        <label>工具调用上限 <input class="wl-input wl-input--narrow" type="number" min="{{ task.tools_used }}" max="{{ project.tool_call_limit }}" name="limit" required></label>
+        <label>调整原因 <input class="wl-input" name="reason" maxlength="1000" required></label>
+        <button class="wl-btn wl-btn--secondary" data-write>保存额度</button>
+      </form>
+    </details>
+    {% if executors %}
+    <details>
+      <summary>重新指派</summary>
+      <form class="wl-form" method="post" action="/tasks/{{ task.id }}/control">
+        {{ account_fields(shell, uuid4(), task.version) }}
+        <input type="hidden" name="action" value="reassign">
+        <label>执行者 <select class="wl-input" name="executor_id" required>
+          {% for a in executors %}<option value="{{ a.id }}"{% if a.id==task.executor_id %} selected{% endif %}>{{ a.display_name }} · #{{ a.id.hex[:8] }}</option>{% endfor %}
+        </select></label>
+        <label>责任人 <select class="wl-input" name="responsible_id" required>
+          {% for p in people %}<option value="{{ p.actor_id }}"{% if p.actor_id==task.responsible_id %} selected{% endif %}>{{ p.display_name }} · @{{ p.username }}</option>{% endfor %}
+        </select></label>
+        <label>改派原因 <input class="wl-input" name="reason" maxlength="1000" required></label>
+        <button class="wl-btn wl-btn--secondary" data-write>保存改派</button>
+      </form>
+    </details>
+    {% endif %}
+    {% endif %}
+  </section>
+  {% endif %}
+  <section class="wl-panel">
     <h2>讨论</h2>
     {% for c in comments %}
       <article class="wl-grant-row"><strong>{{ c.display_name }}</strong><p class="wl-copy">{{ c.body }}</p></article>

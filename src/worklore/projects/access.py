@@ -149,6 +149,8 @@ def assign_roles(tx: Tx, actor: Actor, project_id: UUID, target: UUID, roles: se
         "UPDATE projects SET version = version + 1 WHERE id = %s AND org_id = %s RETURNING version",
         (project_id, actor.org_id),
     ).fetchone()["version"]
+    from worklore.tasks.control import invalidate_access
+    invalidate_access(tx, actor.org_id)
     command.record(tx, project_id, version, {
         "membership_id": str(scope["membership_id"]), "roles": scope["roles"],
         "org_role": scope["org_role"], "org_membership_version": scope["org_membership_version"],

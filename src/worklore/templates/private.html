@@ -206,6 +206,16 @@
             {% elif grant.generated_id %}
             <p class="wl-muted"><a href="/private?draft_id={{ grant.generated_id }}">查看助理草稿</a>{% if grant.simulated %} · 模拟结果{% endif %} · 用量 {{ grant.usage.total_tokens if grant.usage and grant.usage.total_tokens is defined else '未知' }}</p>
             {% endif %}
+            {% if grant.task_id and grant.active and grant.decision == 'allow' %}
+            <p class="wl-muted">助理任务已调用工具 {{ grant.tools_used }} 次</p>
+            {% if grant.task_state in ['running', 'paused'] %}
+            <form class="wl-form" method="post" action="/tasks/{{ grant.task_id }}/control">
+              {{ account_fields(shell, uuid4(), grant.task_version) }}
+              <label>干预原因 <input class="wl-input" name="reason" required maxlength="1000"></label>
+              <button class="wl-btn wl-btn--secondary" name="action" value="{{ 'resume' if grant.task_state == 'paused' else 'pause' }}" data-write>{{ '恢复' if grant.task_state == 'paused' else '暂停' }}助理任务</button>
+            </form>
+            {% endif %}
+            {% endif %}
             {% if grant.active and not grant.blocked_reason and grant.decision == 'allow' %}
             <form class="wl-actions" action="/grants/{{ grant.id }}/draft" method="post">
               {{ account_fields(shell, uuid4(), draft.version) }}

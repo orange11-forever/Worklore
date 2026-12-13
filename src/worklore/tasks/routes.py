@@ -17,7 +17,9 @@ from worklore.projects.access import (
     eligible_members,
     require_capability,
 )
-from worklore.tasks.graph import LABELS, STATES
+from worklore.tasks.control import control, reassign, set_budget
+from worklore.tasks.graph import LABELS, ROLES, STATES, candidates
+from worklore.tasks.handoff import locked
 from worklore.ui.context import build_shell
 from worklore.ui.render import render
 
@@ -40,6 +42,9 @@ def inbox(tx, actor):
            FROM mine JOIN briefs b USING (project_id) JOIN tasks t ON t.brief_id=b.id
            WHERE mine.responsible AND t.responsible_id=%s AND t.baseline_id IS NOT NULL
              AND t.state NOT IN ('done','cancelled','reassign')
+           UNION ALL
+           SELECT '待决策',b.title,'重新指派','/tasks/' || t.id FROM mine JOIN briefs b USING(project_id)
+           JOIN tasks t ON t.brief_id=b.id WHERE mine.owner AND t.state='reassign'
            UNION ALL
            SELECT '订阅更新',b.title,'基线 V' || b.baseline_version,'/projects/' || b.project_id || '#brief-' || b.id
            FROM mine JOIN briefs b USING (project_id) JOIN brief_subscriptions s
@@ -73,6 +78,10 @@ def project_work(tx, actor, project):
                ORDER BY v.version DESC,t.created_at,t.kind""", (brief["id"],)
         ).fetchall()
         brief["planned"] = any(t["baseline_version"] == brief["baseline_version"] for t in brief["tasks"])
+        brief["preparations"] = tx.execute(
+            """SELECT * FROM tasks WHERE brief_id=%s AND baseline_id IS NULL AND state<>'done'
+               ORDER BY created_at""", (brief["id"],)
+        ).fetchall() if owner else []
     shares = tx.execute(
         """SELECT s.id,s.fields,a.display_name FROM project_shares s
            JOIN actors a ON a.id=s.owner_id AND a.org_id=s.org_id WHERE s.project_id=%s ORDER BY s.created_at DESC""",
@@ -172,7 +181,55 @@ def register_workflow(app: FastAPI, templates: Jinja2Templates):
             ).fetchall()
             context = {"shell": shell, "task": task, "project": project, "comments": comments, "labels": LABELS,
                            "states": STATES, "uuid4": uuid4}
+            manager = "owner" in project["roles"] and not project["frozen"]
+            technical = "technical" in project["roles"] and tx.execute(
+                "SELECT 1 FROM workflow_assignments WHERE baseline_id=%s AND technical_owner=%s",
+                (task["baseline_id"], session.actor.id),
+            ).fetchone() and task["state"] in ("blocked", "paused")
+            context.update(manager=manager, technical=technical, events=tx.execute(
+                """SELECT e.*,a.display_name FROM task_events e JOIN actors a ON a.id=e.actor_id
+                   WHERE e.task_id=%s ORDER BY e.created_at,e.id""", (task_id,),
+            ).fetchall(), handoffs=tx.execute(
+                """SELECT h.*,a.display_name AS sender,b.display_name AS target FROM handoffs h
+                   JOIN actors a ON a.id=h.sender_id JOIN actors b ON b.id=h.target_id
+                   WHERE h.task_id=%s ORDER BY h.version DESC""", (task_id,),
+            ).fetchall())
+            if manager and task["state"] not in {"cancelled","done"}:
+                context["people"] = eligible_members(tx, session.actor, project["id"], "share")
+                allowed = [a.id for a in candidates(tx, project["id"], ROLES[task["kind"]])]
+                context["executors"] = tx.execute(
+                    "SELECT id,display_name FROM actors WHERE id=ANY(%s) ORDER BY display_name,id", (allowed,)
+                ).fetchall()
         return render(request, templates, "task.html", context)
+
+    @app.post("/tasks/{task_id}/control")
+    def intervene(request: Request, task_id: UUID, action: Annotated[str, Form()],
+                  reason: Annotated[str, Form(max_length=1000)], command_id: CommandID, expected_version: Version,
+                  limit: Annotated[int | None, Form()] = None, executor_id: Annotated[UUID | None, Form()] = None,
+                  responsible_id: Annotated[UUID | None, Form()] = None, csrf_token: Csrf = None):
+        with app.state.transaction() as tx:
+            actor = check_org_write(tx, request, csrf_token).actor
+            task = locked(tx, task_id, actor.org_id)
+            if task["kind"] == "personal" and actor.id != task["responsible_id"]:
+                raise HTTPException(404, "任务不可用")
+            scope = require_capability(tx, actor, task["project_id"], "view")
+            cmd = Command.prepare(actor, command_id, "task.control", [
+                task_id, expected_version, action, reason, limit, executor_id, responsible_id,
+            ])
+            if not cmd.replay(tx):
+                expect_version(task["version"], expected_version)
+                if action == "budget":
+                    set_budget(tx, actor, task_id, limit, reason)
+                elif action == "reassign" and executor_id and responsible_id:
+                    reassign(tx, actor, task_id, executor_id, responsible_id, reason)
+                else:
+                    control(tx, actor, task_id, action, reason)
+                cmd.record(tx, task_id, expected_version+1, {"membership_id": str(scope["membership_id"])})
+        if task["kind"] == "personal":
+            return RedirectResponse(f"/private?draft_id={task['resource_id']}#history-title", 303)
+        if not task["baseline_id"]:
+            return RedirectResponse(f"/projects/{task['project_id']}#brief-{task['brief_id']}", 303)
+        return RedirectResponse(f"/tasks/{task_id}", 303)
 
     @app.post("/tasks/{task_id}/comments")
     def comment(request: Request, task_id: UUID, body: Annotated[str, Form(max_length=2000)], command_id: CommandID,
