@@ -164,6 +164,42 @@ def test_ambiguous_upgrade_rolls_back_every_change(upgrade, credentials, mutatio
         assert tx.execute("SELECT to_regclass('accounts') AS name").fetchone()["name"] is None
 
 
+def test_team_upgrade_keeps_membership_shares_and_live_m1_sessions(upgrade, credentials):
+    from worklore.identity.policy import project_scope
+
+    dsn, install = upgrade
+    password, digest = credentials
+    install(2)
+    with db.transaction(dsn) as tx:
+        org, owner = legacy_data(tx, digest, sharing=True)
+        before = history(tx, sharing=True)
+        member = tx.execute("SELECT membership_id, project_id FROM project_members").fetchone()
+        assistant = tx.execute("SELECT id FROM actors WHERE owner_id=%s", (owner,)).fetchone()["id"]
+    install(6)
+    with db.transaction(dsn) as tx:
+        cookie = open_session(tx, "STRASSE", password, None)
+        session = find_session(tx, cookie)
+        assert session.actor.id == owner
+    assert install(9) == ["007_membership_lifecycle.sql", "008_project_roles.sql", "009_agent_registry.sql"]
+    assert install(9) == []
+    with db.transaction(dsn) as tx:
+        assert find_session(tx, cookie) == session
+        assert tx.execute("SELECT id FROM actors WHERE owner_id=%s", (owner,)).fetchall() == [{"id": assistant}]
+        scope = project_scope(tx, org, owner, member["project_id"], "share")
+        assert scope["membership_id"] == member["membership_id"]
+        assert scope["roles"] == ["owner"] and not scope["frozen"]
+        assert tx.execute("SELECT * FROM private_drafts").fetchall() == before["drafts"]
+        assert tx.execute("SELECT * FROM project_shares").fetchall() == before["shares"]
+        assert tx.execute(
+            """SELECT command_id, actor_id, authorization_role, authorization_actor_version, applied_at
+               FROM identity_commands"""
+        ).fetchall() == before["audit"]
+        assert not tx.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() "
+            "AND table_name='project_members' AND column_name='role'"
+        ).fetchone()
+
+
 def test_actor_and_session_bindings_require_the_right_human(upgrade, credentials):
     dsn, install = upgrade
     install(1)
