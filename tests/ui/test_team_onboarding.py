@@ -134,8 +134,12 @@ def test_team_without_seed(team_sessions):
     writer.locator("#share-project").select_option(first.split("/")[-1])
     writer.locator('form[action*="share-preview"] input[value="goal"]').check()
     writer.get_by_role("button", name="预览分享").click()
+    expect(writer.locator("#share-preview")).to_be_visible()
     expect(writer.locator("#share-preview")).not_to_contain_text("仅作者可见的草稿备注")
     writer.get_by_role("button", name="确认发布").click()
+    # Wait for the redirected draft to show the published copy before measuring its layout.
+    expect(writer).to_have_url(original_draft)
+    expect(writer.locator('section[aria-labelledby="shares-title"]')).to_contain_text("按负责人筛选任务")
     assert writer.evaluate("document.documentElement.scrollWidth <= innerWidth")
     owner.goto("/private")
     expect(owner.locator("main")).to_contain_text("按负责人筛选任务")
