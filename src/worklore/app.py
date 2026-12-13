@@ -18,6 +18,7 @@ from worklore.agents.providers import ChatCompletionsModel
 from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
+from worklore.delivery.routes import register_reviews, review_inbox
 from worklore.identity.admin import apply_admin_command, can_set_limit
 from worklore.identity.policy import PolicyDenied
 from worklore.identity.profile import (
@@ -48,6 +49,7 @@ from worklore.ui.dev import register_dev_ui
 from worklore.ui.render import render
 from worklore.ui.security import security_headers
 from worklore.ui.shell import THEME_COOKIE, theme_preference
+from worklore.verification.routes import register_verification, verification_inbox
 
 _VALID_THEMES = {"light", "dark", "system"}
 
@@ -139,6 +141,8 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
                 return RedirectResponse("/", 303)
             shell = build_shell(tx, request, session, current="inbox")
             items = inbox(tx, session.actor)
+            items += verification_inbox(tx, session.actor)
+            items += review_inbox(tx, session.actor)
         return render(request, templates, "inbox.html", {"shell": shell, "items": items})
 
     # Register /projects/new before the dynamic UUID route.
@@ -175,6 +179,8 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
 
     register_agent_routes(app, templates)
     register_workflow(app, templates)
+    register_verification(app, templates)
+    register_reviews(app, templates)
 
     @app.get("/preferences/theme")
     def theme_fallback(theme: str = "system", next: str | None = None):

@@ -20,6 +20,12 @@ PILOT_PASSWORDS = {
 
 
 @pytest.fixture(scope="session")
+def runner_image():
+    from worklore.verification.runner import build_image
+    build_image()
+
+
+@pytest.fixture(scope="session")
 def test_dsn():
     dsn = os.environ["WORKLORE_TEST_DATABASE_URL"]
     name = conninfo_to_dict(dsn).get("dbname", "")

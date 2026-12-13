@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/status.html" import status_chip %}
+{% from "components/evidence.html" import checklist as checklist_fields %}
+{% from "components/data.html" import kv_list %}
+{% block title %}审核交付 · {{ report.title }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}#brief-{{ report.brief_id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<a href="/tasks/{{ scope.task_id }}">{{ report.title }}</a>
+{% endblock %}
+{% block main %}
+<div class="wl-page wl-review">
+  <header class="wl-page__head">
+    <h1>审核交付</h1>
+    <div class="wl-actions">
+      {{ status_chip('human' if can_decide else 'ok' if status == '已批准，待交付' else 'neutral', status) }}
+      <span>{{ report.title }} · 基线 V{{ scope.baseline_version }}</span>
+    </div>
+    {% if status == '已失效' %}<p>范围或授权已经变化。请回到交付任务查看最新申请。</p>{% endif %}
+    {% if decision and decision.reason %}<p class="wl-copy">{{ decision.reason }}</p>{% endif %}
+  </header>
+  <div class="wl-review__columns">
+  <div class="wl-review__evidence">
+  <section class="wl-panel" id="target">
+    <h2>交付范围</h2>
+    {{ kv_list([
+      ('组织与项目', shell.org.name ~ ' · ' ~ project.name),
+      ('申请人', review.people.requester ~ ' · #' ~ scope.requester_id[:8]),
+      ('说明整理', review.people.coordinator ~ ' · #' ~ scope.coordinator_id[:8]),
+      ('审核人', review.people.reviewer ~ ' · #' ~ scope.reviewer_id[:8]),
+      ('目标仓库', scope.repository), ('工作分支', scope.work_branch), ('目标分支', scope.target_branch),
+      ('提交', scope.commit_sha), ('基准提交', scope.base_sha)
+    ]) }}
+    <p>仅允许向上述工作分支推送一次，并向目标分支创建一条 PR。批准后不会自动推送、合并或发布。</p>
+  </section>
+  <section class="wl-panel" id="diff">
+    <h2>改动范围</h2>
+    {% if diff %}<pre class="wl-copy">{{ diff }}</pre>{% else %}<p>无法读取本次提交的差异。</p>{% endif %}
+  </section>
+  <section class="wl-panel" id="report">
+    <h2>独立验证 · R{{ report.round }} · {{ report.passed }}/4 通过</h2>
+    <p class="wl-copy">报告 {{ report.id }} · 回归测试{{ '通过' if report.tests_passed else '未通过' }}</p>
+    <ul>
+      {% for key, result in report.results.items() %}
+      <li>{{ check_names.get(key,key) }} · {{ '通过' if result.passed else '未通过' }}</li>
+      {% endfor %}
+    </ul>
+    <p class="wl-copy">{{ report.explanation }}</p>
+    <h3>复现步骤</h3>
+    <p class="wl-copy">{{ report.steps }}</p>
+    <details>
+      <summary>原始记录与证据摘要</summary>
+      <pre class="wl-copy">{{ report.raw_log }}</pre>
+      {{ kv_list([('用例', scope.suite_id), ('证据摘要', scope.evidence_key), ('审核摘要', review.fingerprint)]) }}
+    </details>
+    <a href="/tasks/{{ report.task_id }}">查看验证任务</a>
+  </section>
+  <section class="wl-panel" id="notes">
+    <h2>交付说明 V{{ review.notes_version }}</h2>
+    <p class="wl-copy">{{ report.summary }}</p>
+  </section>
+  <div class="wl-actions"><a href="/tasks/{{ scope.task_id }}">返回交付任务</a></div>
+  </div>
+  {% if can_decide %}
+  <p class="wl-review__narrow">请在更宽的屏幕上完成审批</p>
+  <section class="wl-panel wl-review__decision" data-review-check="/reviews/{{ review.id }}/validity">
+    <h2>你的决定</h2>
+    <p class="wl-error" data-review-warning hidden role="alert">审核范围或授权已经改变，请刷新页面核对。</p>
+    <form class="wl-form" data-review-approve method="post" action="/reviews/{{ review.id }}/decision">
+      {{ account_fields(shell, uuid4(), review.review_version) }}
+      <input type="hidden" name="fingerprint" value="{{ review.fingerprint }}">
+      {{ checklist_fields('checks', checklist) }}
+      <div class="wl-actions">
+        <button class="wl-btn wl-btn--primary" name="decision" value="approve" data-write>批准</button>
+      </div>
+    </form>
+    <dialog class="wl-dialog" aria-label="确认批准" data-approval-dialog>
+      <div class="wl-panel">
+        <h2>确认批准本次交付</h2>
+        <p class="wl-copy">将提交 {{ scope.commit_sha }} 推送至 {{ scope.repository }} 的 {{ scope.work_branch }} 分支一次，并向 {{ scope.target_branch }} 创建一条 PR。</p>
+        <p>本次只记录批准，不会自动推送、合并或发布。</p>
+        <div class="wl-actions">
+          <button class="wl-btn wl-btn--secondary" type="button" autofocus data-review-back>返回核对</button>
+          <button class="wl-btn wl-btn--primary" type="button" data-write data-review-commit>确认批准</button>
+        </div>
+      </div>
+    </dialog>
+    <form class="wl-form" method="post" action="/reviews/{{ review.id }}/decision">
+      {{ account_fields(shell, uuid4(), review.review_version) }}
+      <input type="hidden" name="fingerprint" value="{{ review.fingerprint }}">
+      <label for="reason">退回或拒绝的原因</label>
+      <textarea id="reason" class="wl-input" name="reason" rows="3" maxlength="2000" required></textarea>
+      <p class="wl-muted">退回后可以补充交付说明再申请。拒绝会终止本次交付申请。</p>
+      <div class="wl-actions">
+        <button class="wl-btn wl-btn--secondary" name="decision" value="return" data-write>退回</button>
+        <button class="wl-btn wl-btn--secondary" name="decision" value="reject" data-write>拒绝</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% block title %}用例覆盖 · {{ suite.title }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<a href="/tasks/{{ suite.task_id }}">准备回归用例</a>
+{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>用例覆盖</h1>
+    <p class="wl-muted">{{ suite.title }} · 基线 V{{ suite.baseline_version }} · 用例 V{{ suite.version }} · 确认人 {{ suite.display_name }}</p>
+  </header>
+  <section class="wl-panel">
+    <h2>逐项核对</h2>
+    <p class="wl-muted">请确认基线、独立检查与新增用例逐项对应。要求不符时，请回到项目调整基线。</p>
+    {% for key in checks %}
+    {% set binding = suite.mapping[key] %}
+    <div class="wl-grant-row">
+      <strong>第 {{ binding.check }} 项 · {{ suite.checks[binding.check-1] }}</strong>
+      <span>独立检查 · {{ names[key] }}</span>
+      <code class="wl-copy">回归用例 · {{ binding.test }}</code>
+    </div>
+    {% endfor %}
+  </section>
+  <section class="wl-panel">
+    <h2>tests/owner.test.mjs</h2>
+    <pre class="wl-copy">{{ suite.source }}</pre>
+    {% if covered %}<p>已确认用例覆盖。实现就绪后将执行独立验证。</p>
+    {% elif can_confirm %}
+    <form class="wl-form" action="/coverage/{{ suite.id }}/confirm" method="post">
+      {{ account_fields(shell, uuid4(), suite.coverage_version) }}
+      <input type="hidden" name="fingerprint" value="{{ suite.fingerprint }}">
+      <div class="wl-actions"><button class="wl-btn wl-btn--primary" data-write>确认用例覆盖</button></div>
+    </form>
+    {% else %}<p>等待指定的项目负责人确认。</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% if suite_id %}<div class="wl-actions">
+  <a class="wl-btn wl-btn--secondary" href="/coverage/{{ suite_id }}">{{ '查看用例覆盖' if covered else '核对用例覆盖' }}</a>
+</div>{% endif %}
+{% if files %}
+<section class="wl-panel">
+  <h2>成果版本</h2>
+  {% for file in files %}
+  <details><summary>V{{ file.version }} · {{ 'filter.mjs' if file.kind=='implement' else 'tests/owner.test.mjs' }}</summary>
+    <p class="wl-muted wl-copy">调用记录 {{ file.call_id }}</p>
+    <pre class="wl-copy">{{ file.source }}</pre>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% for report in reports %}
+<section class="wl-panel">
+  <h2>R{{ report.round }} · {{ report.passed }}/4 通过</h2>
+  <p>{{ report.display_name }} · 新增用例{{ '通过' if report.tests_passed else '失败' }} · {{ '验证通过' if report.success else '验证未通过' }}</p>
+  <p class="wl-copy">提交 {{ report.commit_sha }}</p>
+  {% for key,item in report.results.items() %}
+  <div class="wl-grant-row">
+    <strong>{{ check_names[key] }} · {{ '通过' if item.passed else '失败' }}</strong>
+    {% if item.failure %}<p class="wl-copy">第 {{ item.failure.step }} 步，预期 {{ item.failure.expected }}，实际 {{ item.failure.actual }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="wl-copy">智能体说明 · {{ report.explanation }}</p>
+  <p class="wl-copy">复现步骤 · {{ report.steps }}</p>
+  <details>
+    <summary>原始日志与证据</summary>
+    <p class="wl-copy">证据摘要 {{ report.evidence_key }}</p>
+    <pre class="wl-copy">{{ report.raw_log }}</pre>
+  </details>
+</section>
+{% endfor %}

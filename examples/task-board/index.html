@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务看板</title>
+<style>
+  body { font: 16px system-ui,sans-serif; max-width: 44rem; padding: 3vw; margin: 6vh auto; color: #242540; background: #f7f8fc; }
+  label, button, select { font: inherit; }
+  button, select { padding: .4rem; border-radius: .4rem; border: 1px solid #ccd1e1; background: white; }
+  form { display:flex; flex-wrap:wrap; align-items:center; gap: 1rem; }
+  ul { list-style:none; padding:0; }
+  li { padding:1rem; border-bottom:1px solid #e0e2ed; background:white; }
+</style>
+<h1>任务看板</h1>
+<form>
+  <label>状态 <select id="status"><option value="">全部状态</option><option>进行中</option><option>已完成</option></select></label>
+  <label>负责人 <select id="owner"><option value="">全部负责人</option><option>陈舟</option><option>林悦</option><option>未分配</option></select></label>
+  <button type="button" id="clear">清除负责人</button>
+</form>
+<ul id="list" aria-live="polite"></ul>
+<script type="module">
+  import {applyFilter} from "./filter.mjs";
+  const tasks = await (await fetch("./tasks.json")).json();
+  const list = document.querySelector("#list");
+  let state = {status:"", owner:""};
+  function update(action) {
+    const next = applyFilter(tasks, state, action);
+    state = next.state;
+    for (const input of document.querySelectorAll("select")) input.value = state[input.id];
+    list.replaceChildren();
+    for (const id of next.ids) {
+      const t = tasks.find(row => row.id === id);
+      const li = document.createElement("li");
+      li.textContent = [id, t.title, t.owner ?? "未分配", t.status].join(" · ");
+      list.append(li);
+    }
+    if (!next.ids.length) list.textContent = "没有匹配的任务";
+  }
+  for (const input of document.querySelectorAll("select")) {
+    input.onchange = () => update({type:input.id, value:input.value});
+  }
+  document.querySelector("#clear").onclick = () => update({type:"clear_owner"});
+  update({type:"status", value:""});
+</script>
+</html>
