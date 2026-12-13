@@ -38,8 +38,10 @@ def test_last_tool_slot(running):
     with ThreadPoolExecutor(2) as pool:
         assert sum(pool.map(reserve, range(2))) == 1
     assert running.one("SELECT tools_used FROM tasks WHERE id=%s", (running.task,))["tools_used"] == 20
-    from worklore.tasks.handoff import complete
+    from worklore.tasks.handoff import complete, renew
     with running.tx() as tx:
+        assert renew(tx, running.lease)
+        assert not reserve_call(tx, running.lease, "project_read")
         assert complete(tx, running.lease, uuid4())
 
 
@@ -52,6 +54,23 @@ def test_reassign_while_paused_does_not_auto_resume(running):
         assert reassign(tx, running.owner, running.task, running.dev.id, running.owner.id, "交接") == "paused"
         assert not complete(tx, running.lease, uuid4())
         assert control(tx, running.owner, running.task, "resume", "继续") == "ready"
+
+
+def test_resume_preparation_uses_current_coordinator(running):
+    from worklore.agents.runtime import preparation
+    from worklore.tasks.control import control
+
+    with running.tx() as tx:
+        coordinator = running.actors["coordinator"]
+        lease = preparation(tx, coordinator, running.project, "baseline", running.brief, running.owner.id)
+        control(tx, running.owner, lease.task_id, "pause", "等待授权")
+        tx.execute("UPDATE actors SET enabled=false WHERE id=%s", (coordinator.id,))
+        tx.execute("UPDATE agent_configs SET capabilities=array_append(capabilities,'coordinator') WHERE actor_id=%s",
+                   (running.dev.id,))
+        tx.execute("""INSERT INTO project_role_assignments(org_id,project_id,actor_id,role)
+                      VALUES (%s,%s,%s,'coordinator')""", (running.org,running.project,running.dev.id))
+        assert control(tx, running.owner, lease.task_id, "resume", "已指定协调者") == "ready"
+        assert tx.execute("SELECT executor_id FROM tasks WHERE id=%s", (lease.task_id,)).fetchone()["executor_id"] == running.dev.id
 
 
 def test_last_permitted_tool_can_complete_and_replay_does_not_spend(running):

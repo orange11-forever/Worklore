@@ -311,7 +311,9 @@ def current(tx: Tx, lease: Lease) -> bool:
 
 
 def renew(tx: Tx, lease: Lease) -> Lease | None:
-    task = live_task(tx, lease)
+    # A final in-flight tool may still need its heartbeat. This never grants
+    # another call, and the original run deadline remains authoritative.
+    task = live_task(tx, lease, completing=True)
     if not task:
         return None
     expiry = min(clock(tx) + LEASE_TTL, task["started_at"] + RUN_LIMIT)

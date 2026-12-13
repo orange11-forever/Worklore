@@ -53,6 +53,13 @@ def control(tx: Tx, actor: Actor, task_id: UUID, action: str, reason: str) -> st
     if task["stop_code"] == "repair_limit" and action != "cancel":
         raise HTTPException(409, "自动修复已达上限，请重新确认基线")
     if action == "resume" and task["state"] in {"paused", "blocked"}:
+        if task["kind"] in {"baseline", "plan", "notes"}:
+            from worklore.agents.coordinator import coordinator
+            agent, _ = coordinator(tx, task["project_id"])
+            task.update(executor_id=agent.id, responsible_id=actor.id)
+            handoff.require_access(tx, task)
+            tx.execute("UPDATE tasks SET executor_id=%s,responsible_id=%s WHERE id=%s",
+                       (agent.id, actor.id, task_id))
         return _restore(tx, task, actor, "resumed", reason)
     if action == "cancel":
         state = "cancelled"
