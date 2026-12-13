@@ -55,19 +55,28 @@ def invite(owner, member, login):
     return member.locator("body").get_attribute("data-actor-id")
 
 
+def submit_and_return(page, button):
+    # A POST that redirects back to the same URL can still be showing the old
+    # form. Observe the new document before reading controls or reloading.
+    original_url = page.url
+    with page.expect_event("framenavigated", predicate=lambda frame: frame == page.main_frame):
+        button.click()
+    page.wait_for_load_state("load")
+    expect(page).to_have_url(original_url)
+
+
 def change_member(owner, login, label):
     owner.goto("/org/members")
     row = owner.locator(f'article[data-login="{login}"]')
     row.locator("summary", has_text=label).click()
-    row.get_by_role("button", name=f"确认{label}", exact=True).click()
-    owner.wait_for_url("**/org/members")
+    submit_and_return(owner, row.get_by_role("button", name=f"确认{label}", exact=True))
 
 
 def assign(owner, project, actor, role):
     owner.goto(project + "/members")
     form = owner.locator(f'form:has(input[name="target_id"][value="{actor}"])')
     form.locator(f'input[name="roles"][value="{role}"]').check()
-    form.locator('button[type="submit"]').click()
+    submit_and_return(owner, form.locator('button[type="submit"]'))
     expect(form.locator(f'input[name="roles"][value="{role}"]')).to_be_checked()
 
 
@@ -81,13 +90,14 @@ def configure_executor(owner, project):
     creation.locator('[name="capabilities"][value="engineering"]').check()
     for tool in ("project_read", "propose_change"):
         creation.locator(f'[name="tools"][value="{tool}"]').check()
-    creation.locator('button[type="submit"]').click()
+    submit_and_return(owner, creation.locator('button[type="submit"]'))
+    expect(owner.locator("[data-agent-id]", has_text="迭代助手")).to_be_visible()
     owner.goto(project + "/agents")
     row = owner.locator("[data-agent-id]", has_text="迭代助手")
     grant = row.locator('[name="capabilities"][value="engineering"]')
     expect(grant).not_to_be_checked()
     grant.check()
-    row.get_by_role("button", name="保存分配").click()
+    submit_and_return(owner, row.get_by_role("button", name="保存分配"))
     owner.reload()
     expect(grant).to_be_checked()
 
@@ -166,6 +176,7 @@ def test_team_without_seed(team_sessions):
     change_member(owner, "xu", "恢复")
     writer.reload()
     writer.locator(f'main button[value="{product}"]').click()
+    writer.wait_for_url("**/inbox")
     writer.goto(original_draft)
     expect(writer.locator("main")).to_contain_text("已撤销")
     change_member(owner, "xu", "移除")
