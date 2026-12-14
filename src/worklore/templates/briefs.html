@@ -1,8 +1,26 @@
 {% from "components/status.html" import status_chip %}
+{% from "components/data.html" import mono_id %}
 {% macro contents(version) %}
 <p class="wl-copy">{{ version.goal }}</p>
 <ol>{% for check in version.checks %}<li class="wl-copy">{{ check }}</li>{% endfor %}</ol>
 <small class="wl-muted">来源 · {{ version.source_ids | length }} 份项目分享</small>
+{% if version.version is defined %}
+<p class="wl-muted">基线编号 {{ mono_id(version.id) }}</p>
+{% endif %}
+{% if version.knowledge_decisions %}
+<h4>经验记录</h4>
+<ul>
+  {% for decision in version.knowledge_decisions %}
+  <li>
+    <strong>{{ '已采纳' if decision.decision == 'adopt' else '已跳过' }}</strong>
+    {{ decision.check_text }} ·
+    <a href="/projects/{{ version.project_id }}#brief-{{ decision.source_brief_id }}">{{ decision.source_brief_title }} 基线 V{{ decision.source_baseline_version }}</a>
+    · 经验 V{{ decision.version }}
+    {% if decision.reason %}<p class="wl-copy">跳过原因 · {{ decision.reason }}</p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 {% endmacro %}
 
 <section class="wl-panel" aria-labelledby="briefs-title">
@@ -12,6 +30,11 @@
     {{ account_fields(shell, uuid4(), project.version) }}
     <label for="brief-title">需求名称</label>
     <input class="wl-input" id="brief-title" name="title" required maxlength="120">
+    <label for="brief-category">需求类别（可选）</label>
+    <input class="wl-input" id="brief-category" name="category" list="brief-categories" maxlength="60">
+    <datalist id="brief-categories">
+      {% for category in knowledge_categories %}<option value="{{ category }}"></option>{% endfor %}
+    </datalist>
     <button class="wl-btn wl-btn--secondary" type="submit" data-write>创建需求</button>
   </form>
   {% endif %}
@@ -27,6 +50,7 @@
       <button type="submit" class="wl-btn wl-btn--secondary" data-write>{{ '取消订阅' if brief.subscribed else '订阅更新' }}</button>
     </form>
   </div>
+  {% if brief.category %}<p class="wl-muted">类别 · {{ brief.category }}</p>{% endif %}
   {% for prep in brief.preparations %}
   <p>{{ labels[prep.kind] }} · {{ states[prep.state] }} · 已调用工具 {{ prep.tools_used }} 次 {{ prep.reason or '' }}</p>
   {% if prep.state in ['paused','running'] %}
@@ -43,6 +67,21 @@
     {% if manager %}
     <form class="wl-form" action="/baselines/{{ brief.pending.id }}/confirm" method="post">
       {{ account_fields(shell, uuid4(), brief.version) }}
+      {% if brief.recommendations %}
+      <fieldset class="wl-form">
+        <legend>可采纳的项目经验</legend>
+        {% for revision in brief.recommendations %}
+        <input type="hidden" name="knowledge_seen" value="{{ revision.id }}">
+        <label class="wl-check-item">
+          <input type="checkbox" name="knowledge_ids" value="{{ revision.id }}">
+          <span>{{ revision.check_text }} · {{ revision.source_brief_title }} · 经验 V{{ revision.number }}</span>
+        </label>
+        {% endfor %}
+        <label>未勾选的经验须说明跳过原因
+          <textarea class="wl-input" name="knowledge_skip_reason" maxlength="1000" rows="2"></textarea>
+        </label>
+      </fieldset>
+      {% endif %}
       {% if brief.baseline_version %}<p class="wl-muted">确认后，旧版本未完成的任务会终止，已有批准将失效。</p>{% endif %}
       <button class="wl-btn wl-btn--primary" type="submit" data-write>确认基线</button>
     </form>

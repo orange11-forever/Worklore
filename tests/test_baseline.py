@@ -24,6 +24,7 @@ def test_shared_v1(case, count):
     for user in ("lin", "chen"):
         page = s.get(user=user)
         assert "基线 V1" in page.text and "清除单项" in page.text
+        assert f'data-copy="{row["id"]}"' in page.text
         assert "PRIVATE-CANARY" not in page.text
     assert s.get(user="guest").status_code == 404
     assert "WL-128" not in s.get("/inbox", "guest").text

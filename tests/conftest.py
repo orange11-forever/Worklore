@@ -162,3 +162,14 @@ def case(fresh_dsn):
         org_id = tx.execute("SELECT id FROM organizations WHERE slug = 'pilot'").fetchone()["id"]
         add_member(tx, guest, org_id, "member", slug="guest")
     return IdentityCase(app)
+
+
+@pytest.fixture
+def approved(case, runner_image, monkeypatch, tmp_path):
+    from tests.fakes.repository import LocalRepository
+    from tests.test_approval import ReviewCase
+
+    scenario = ReviewCase(case, monkeypatch, tmp_path)
+    scenario.verify()
+    scope = scenario.approve()
+    return scenario, scope, LocalRepository(scope, tmp_path)

@@ -1,13 +1,15 @@
-"""Public copies are the only source a coordinator can use for a proposal."""
+"""Confirm project shares and snapshot any project experience chosen by the owner."""
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from worklore.db import Tx
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.session import Actor, lock_organization
+from worklore.knowledge.checklists import adoption
 from worklore.projects.access import require_capability
 
 
@@ -40,6 +42,7 @@ class Baseline(BaselineDraft):
     project_id: UUID
     org_id: UUID
     source_ids: list[UUID]
+    knowledge_decisions: list[dict] = Field(default_factory=list)
 
 
 def brief_scope(tx: Tx, actor: Actor, brief_id: UUID, capability="manage_members"):
@@ -76,24 +79,39 @@ def save_draft(tx: Tx, brief: dict, draft: BaselineDraft, shares: list[UUID], ca
 
 
 def confirm_baseline(tx: Tx, actor: Actor, draft_id: UUID, expected_version: int, *,
-                     command_id: UUID | None = None) -> Baseline:
+                     command_id: UUID | None = None, knowledge_seen: list[UUID] | None = None,
+                     knowledge_ids: list[UUID] | None = None, knowledge_skip_reason: str = "") -> Baseline:
     draft = tx.execute(
         "SELECT * FROM baseline_drafts WHERE id=%s AND org_id=%s", (draft_id, actor.org_id),
     ).fetchone()
     if not draft:
         raise HTTPException(404, "待确认版本不可用")
     brief, project = brief_scope(tx, actor, draft["brief_id"])
-    command = Command.prepare(actor, command_id or uuid4(), "baseline.confirm", [draft_id, expected_version])
+    seen, selected = knowledge_seen or [], knowledge_ids or []
+    payload = [draft_id, expected_version]
+    if seen or selected or knowledge_skip_reason:
+        payload.extend((sorted(seen), sorted(selected), knowledge_skip_reason))
+    command = Command.prepare(actor, command_id or uuid4(), "baseline.confirm", payload)
     if saved := command.replay(tx):
         return Baseline.model_validate(tx.execute("SELECT * FROM baselines WHERE id=%s", (saved,)).fetchone())
     expect_version(brief["version"], expected_version)
     expect_version(draft["revision"], expected_version)
     selected_copies(tx, actor.org_id, project["id"], draft["source_ids"])
+    decisions = adoption(tx, actor, brief, seen, selected, knowledge_skip_reason)
+    checks = list(draft["checks"])
+    for decision in decisions:
+        if decision["decision"] == "adopt":
+            if decision["check_text"] not in checks:
+                checks.append(decision["check_text"])
+            decision["check_number"] = checks.index(decision["check_text"]) + 1
+    if len(checks) > 50:
+        raise HTTPException(422, "基线最多可确认 50 项检查，请减少采纳项")
     row = tx.execute(
-        """INSERT INTO baselines (org_id,project_id,brief_id,version,draft_id,confirmed_by,source_ids,goal,checks)
-           SELECT org_id,project_id,brief_id,%s,id,%s,source_ids,goal,checks
+        """INSERT INTO baselines (org_id,project_id,brief_id,version,draft_id,confirmed_by,source_ids,goal,checks,
+                                  knowledge_decisions)
+           SELECT org_id,project_id,brief_id,%s,id,%s,source_ids,goal,%s,%s
            FROM baseline_drafts WHERE id=%s RETURNING *""",
-        (brief["baseline_version"] + 1, actor.id, draft_id),
+        (brief["baseline_version"] + 1, actor.id, checks, Jsonb(decisions), draft_id),
     ).fetchone()
     tx.execute("UPDATE briefs SET baseline_version=%s,version=version+1 WHERE id=%s", (row["version"], brief["id"]))
     tx.execute(

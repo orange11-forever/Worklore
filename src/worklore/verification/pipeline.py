@@ -31,7 +31,8 @@ def _prepare(tx, lease, task):
     base = tx.execute("SELECT * FROM baselines WHERE id=%s", (task["baseline_id"],)).fetchone()
     if len(base["checks"]) != len(PROBES):
         raise HTTPException(409, "当前隔离样例仅接受 WL-128 的四项检查")
-    sha = ensure_repository(tx, project)["base_sha"]
+    repository = ensure_repository(tx, project)
+    sha = repository["base_sha"]
     sources = read_tree(project, sha)
     data = {"goal": base["goal"], "checks": base["checks"], "files": sources}
     refs = [str(lease.task_id), str(task["baseline_id"]), sha]
@@ -49,6 +50,12 @@ def _prepare(tx, lease, task):
             refs.append(str(last["id"]))
             last["raw_log"] = last["raw_log"][:8000]
             data["failure"] = last
+        elif repository["repository"] == "rework/task-board/" + project.hex:
+            # Independently reproduce the registered starting defect before
+            # allowing the developer to repair it in response to the report.
+            refs.append("rework")
+            prompt = ("本次是独立返工试验的首次交接。检查并提交待复现的原始 filter.mjs，"
+                      "source 必须逐字保留输入文件。收到独立验证报告后再修复。")
     else:
         schema = TestFile
         prompt = ("独立编写 Node 22 回归用例，返回 tests/owner.test.mjs 完整文件，使用 node:test 和 "
@@ -68,8 +75,9 @@ def _author(transaction, model, lease, task, call):
     try:
         if task["kind"] == "implement":
             authored = implement(lease, attempt, call=call)
-            if authored.source == call.inputs["files"]["filter.mjs"]:
-                raise ValueError("没有提交改动")
+            unchanged = authored.source == call.inputs["files"]["filter.mjs"]
+            if unchanged != ("rework" in call.input_refs):
+                raise ValueError("提交内容不符合本轮任务")
         else:
             authored = prepare_checks(lease, attempt, call=call)
     except ModelError as exc:

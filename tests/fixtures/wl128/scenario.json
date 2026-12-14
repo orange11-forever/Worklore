@@ -1,0 +1,23 @@
+{
+  "organization": "协作演练组",
+  "other_organization": "独立研究组",
+  "project": "任务看板",
+  "people": {
+    "owner": {"login": "lin", "name": "林悦"},
+    "technical": {"login": "chen", "name": "陈舟"},
+    "reviewer": {"login": "wu", "name": "吴桐"}
+  },
+  "brief": "WL-128",
+  "category": "列表筛选",
+  "goal": "任务列表支持按负责人筛选",
+  "technical_agreement": "在任务看板样例仓库运行 Node 22 回归测试，保留状态筛选。",
+  "checks": ["指定负责人", "未分配", "组合条件", "清除单项"],
+  "follow_up": "按标签筛选",
+  "private_markers": {
+    "owner": "WL128-PRIVATE-OWNER-CANARY",
+    "technical": "WL128-PRIVATE-TECHNICAL-CANARY",
+    "follow_up": "WL128-PRIVATE-FOLLOW-UP-CANARY"
+  },
+  "review_return_reason": "补充清除负责人后仍保留状态的复现步骤。",
+  "review_updated_notes": "依次选择进行中、陈舟，再清除负责人，预期仍为 T1、T3、T4。"
+}

@@ -19,6 +19,7 @@
     </div>
     {% if status == '已失效' %}<p>范围或授权已经变化。请回到交付任务查看最新申请。</p>{% endif %}
     {% if decision and decision.reason %}<p class="wl-copy">{{ decision.reason }}</p>{% endif %}
+    {% if delivery %}<a href="/deliveries/{{ delivery.id }}">查看交付记录</a>{% endif %}
   </header>
   <div class="wl-review__columns">
   <div class="wl-review__evidence">
@@ -32,7 +33,7 @@
       ('目标仓库', scope.repository), ('工作分支', scope.work_branch), ('目标分支', scope.target_branch),
       ('提交', scope.commit_sha), ('基准提交', scope.base_sha)
     ]) }}
-    <p>仅允许向上述工作分支推送一次，并向目标分支创建一条 PR。批准后不会自动推送、合并或发布。</p>
+    <p>批准后，独立连接器可向上述工作分支推送本次提交并创建或复用一条 PR。合并和发布由仓库负责人决定。</p>
   </section>
   <section class="wl-panel" id="diff">
     <h2>改动范围</h2>
@@ -79,7 +80,7 @@
       <div class="wl-panel">
         <h2>确认批准本次交付</h2>
         <p class="wl-copy">将提交 {{ scope.commit_sha }} 推送至 {{ scope.repository }} 的 {{ scope.work_branch }} 分支一次，并向 {{ scope.target_branch }} 创建一条 PR。</p>
-        <p>本次只记录批准，不会自动推送、合并或发布。</p>
+        <p>连接器运行时可执行这两项操作。此批准不包含合并或发布。</p>
         <div class="wl-actions">
           <button class="wl-btn wl-btn--secondary" type="button" autofocus data-review-back>返回核对</button>
           <button class="wl-btn wl-btn--primary" type="button" data-write data-review-commit>确认批准</button>

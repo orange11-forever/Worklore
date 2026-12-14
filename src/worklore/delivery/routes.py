@@ -22,6 +22,8 @@ from worklore.verification.repository import git
 from worklore.verification.routes import CHECK_NAMES
 
 LABELS = {"approve": "已批准，待交付", "return": "已退回", "reject": "已拒绝", None: "待审核"}
+DELIVERY_LABELS = {"pending": "等待交付", "pushed": "已推送，等待 PR", "unknown": "需人工核对",
+                   "needs_review": "需要重新审核", "delivered": "已交付", "cancelled": "交付已取消"}
 
 
 def review_inbox(tx, actor):
@@ -46,6 +48,16 @@ def review_inbox(tx, actor):
         if note and note["review_id"] == row["id"] and approval.pending(tx, source, note):
             entries.append({"category": "待决策", "title": row["title"], "label": "审核交付",
                             "url": f"/reviews/{row['id']}"})
+    for item in tx.execute(
+        """SELECT d.id,d.status,b.title FROM deliveries d JOIN tasks t ON t.id=d.task_id
+           JOIN briefs b ON b.id=t.brief_id JOIN project_role_assignments r ON r.project_id=d.project_id
+           JOIN projects p ON p.id=d.project_id AND NOT p.frozen
+           WHERE d.org_id=%s AND r.actor_id=%s AND r.role='owner'
+             AND d.status IN ('pushed','unknown','needs_review')
+             AND t.state NOT IN ('done','cancelled') ORDER BY d.created_at""", (actor.org_id, actor.id),
+    ):
+        entries.append({"category": "待决策", "title": item["title"], "label": DELIVERY_LABELS[item["status"]],
+                        "url": f"/deliveries/{item['id']}"})
     return entries
 
 
@@ -61,11 +73,12 @@ def review_context(tx, task, actor):
         return {}
     project = require_capability(tx, actor, task["project_id"], "view")
     items = tx.execute(
-        """SELECT q.id,q.notes_version,d.decision,d.reason FROM review_requests q
+        """SELECT q.id,q.notes_version,d.decision,d.reason,x.id AS delivery_id,x.status FROM review_requests q
            LEFT JOIN review_decisions d ON d.review_id=q.id
+           LEFT JOIN deliveries x ON x.decision_id=d.id
            WHERE q.report_id=%s AND q.org_id=%s ORDER BY notes_version DESC""", (report["id"], actor.org_id),
     ).fetchall()
-    data = {"items": items, "report_id": report["id"], "labels": LABELS}
+    data = {"items": items, "report_id": report["id"], "labels": LABELS, "delivery_labels": DELIVERY_LABELS}
     if not current_evidence(tx, report["id"]):
         data["stale"] = True
         return data
@@ -111,13 +124,33 @@ def _detail(tx, actor, review_id):
     except (HTTPException, RuntimeError):
         pass
     status = LABELS[outcome] if active or outcome in ("return", "reject") else "已失效"
+    delivery = tx.execute("SELECT id,status FROM deliveries WHERE review_id=%s", (review_id,)).fetchone()
+    if delivery:
+        status = DELIVERY_LABELS[delivery["status"]]
     return {"review": review, "project": project, "report": report, "decision": decision, "status": status,
-            "check_names": CHECK_NAMES,
+            "check_names": CHECK_NAMES, "delivery": delivery,
             "scope": scope, "diff": diff, "can_decide": active and not decision and actor.id == review["reviewer_id"],
             "checklist": [{"id": k, "label": v, "href": "#" + k} for k, v in approval.CHECKLIST.items()]}
 
 
 def register_reviews(app: FastAPI, templates: Jinja2Templates):
+    @app.get("/deliveries/{operation_id}")
+    def receipt(request: Request, operation_id: UUID):
+        with app.state.transaction() as tx:
+            session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
+            if not session:
+                return RedirectResponse("/", 303)
+            op = tx.execute("SELECT * FROM deliveries WHERE id=%s AND org_id=%s",
+                            (operation_id, session.actor.org_id)).fetchone()
+            if not op:
+                raise HTTPException(404, "交付记录不可用")
+            project = require_capability(tx, session.actor, op["project_id"], "view")
+            shell = build_shell(tx, request, session, current=f"project:{project['id']}:overview",
+                                project_id=project["id"])
+        return render(request, templates, "delivery.html", {
+            "shell": shell, "project": project, "op": op, "label": DELIVERY_LABELS[op["status"]],
+        })
+
     @app.get("/reviews/{review_id}/validity")
     def validity(request: Request, review_id: UUID):
         with app.state.transaction() as tx:
