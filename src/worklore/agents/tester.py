@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from worklore.agents.developer import Patch
 from worklore.verification.runner import Suite
-from worklore.verification.wl128 import PROBES
+from worklore.verification.wl128 import PROBES, VERSION
 
 
 class Coverage(BaseModel):
@@ -42,3 +42,29 @@ def prepare_checks(lease, model, *, call) -> Suite:
         raise ValueError("映射必须引用文件中的测试名称")
     return Suite(file.source, {k: v.test for k,v in file.mapping.items()},
                  bindings={k: v.check for k,v in file.mapping.items()})
+
+
+def repaired_checklist_item(failed, passed):
+    """Suggest the generalized check only if the specific regression was observed."""
+    if (failed["success"] or not passed["success"] or failed["check_version"] != VERSION
+            or passed["check_version"] != VERSION or failed["command_digest"] != passed["command_digest"]
+            or failed["image_id"] != passed["image_id"]):
+        return None
+    probe = "clear_owner"
+    regression = failed["results"].get(probe, {})
+    repaired = passed["results"].get(probe, {})
+    failure = regression.get("failure") or {}
+    actual_state = (failure.get("actual") or {}).get("state", {})
+    expected_state = (failure.get("expected") or {}).get("state", {})
+    if (regression.get("passed") is not False or repaired.get("passed") is not True
+            or failure.get("step") != len(PROBES[probe]) or "status" not in actual_state
+            or not expected_state.get("status") or actual_state["status"] == expected_state["status"]):
+        return None
+    return {
+        "category": "列表筛选",
+        "check_text": "清除单项筛选时，检查其他条件是否保留",
+        "counterexample": failure,
+        "verification": {"probe": probe, "failure_round": failed["round"], "success_round": passed["round"],
+                         "observed": repaired["actual"], "passed": passed["passed"],
+                         "tests_passed": passed["tests_passed"]},
+    }

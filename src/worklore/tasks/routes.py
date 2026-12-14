@@ -10,6 +10,7 @@ from worklore.agents.coordinator import Assignment, run_proposal
 from worklore.briefs.baseline import brief_scope, confirm_baseline
 from worklore.identity.commands import Command, expect_version
 from worklore.identity.session import SESSION_COOKIE, check_org_write, find_session
+from worklore.knowledge.checklists import checklist_category, recommend
 from worklore.projects.access import (
     CommandID,
     Csrf,
@@ -68,6 +69,8 @@ def project_work(tx, actor, project):
         brief["pending"] = tx.execute(
             "SELECT * FROM baseline_drafts WHERE brief_id=%s AND revision=%s", (brief["id"], brief["version"])
         ).fetchone()
+        if owner and brief["pending"] and brief["category"]:
+            brief["recommendations"] = recommend(tx, actor, project_id, brief["category"], exclude_brief_id=brief["id"])
         brief["history"] = tx.execute(
             "SELECT * FROM baselines WHERE brief_id=%s ORDER BY version DESC", (brief["id"],)
         ).fetchall()
@@ -92,7 +95,12 @@ def project_work(tx, actor, project):
     ).fetchall() if owner and briefs else []
     choices = {c: eligible_members(tx, actor, project_id, c) for c in ("manage_members", "technical", "review")
                if owner and briefs}
-    return {"briefs": briefs, "choices": choices, "shares": shares, "manager": owner, "labels": LABELS, "states": STATES}
+    categories = tx.execute(
+        "SELECT DISTINCT category FROM knowledge_proposals WHERE project_id=%s AND org_id=%s AND state='active'",
+        (project_id, actor.org_id),
+    ).fetchall()
+    return {"briefs": briefs, "choices": choices, "shares": shares, "manager": owner, "labels": LABELS, "states": STATES,
+            "knowledge_categories": sorted({"列表筛选", *(row["category"] for row in categories)})}
 
 
 def task_scope(tx, actor, task_id, *, write=False):
@@ -115,20 +123,25 @@ def task_scope(tx, actor, task_id, *, write=False):
 def register_workflow(app: FastAPI, templates: Jinja2Templates):
     @app.post("/projects/{project_id}/briefs")
     def create(request: Request, project_id: UUID, title: Annotated[str, Form(max_length=120)],
-               command_id: CommandID, expected_version: Version, csrf_token: Csrf = None):
+               command_id: CommandID, expected_version: Version, csrf_token: Csrf = None,
+               category: Annotated[str, Form(max_length=60)] = ""):
         title = title.strip()
         if not title:
             raise HTTPException(422, "请填写需求名称")
+        category = checklist_category(category) if category.strip() else None
         with app.state.transaction() as tx:
             actor = check_org_write(tx, request, csrf_token).actor
             project = require_capability(tx, actor, project_id, "share")
-            cmd = Command.prepare(actor, command_id, "brief.create", [project_id, title, expected_version])
+            payload = [project_id, title, expected_version]
+            if category is not None:
+                payload.append(category)
+            cmd = Command.prepare(actor, command_id, "brief.create", payload)
             brief = cmd.replay(tx)
             if not brief:
                 expect_version(project["version"], expected_version)
                 brief = tx.execute(
-                    "INSERT INTO briefs (org_id,project_id,author_id,title) VALUES (%s,%s,%s,%s) RETURNING id",
-                    (actor.org_id, project_id, actor.id, title),
+                    "INSERT INTO briefs (org_id,project_id,author_id,title,category) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                    (actor.org_id, project_id, actor.id, title, category),
                 ).fetchone()["id"]
                 cmd.record(tx, brief, 1, {"membership_id": str(project["membership_id"])})
         return RedirectResponse(f"/projects/{project_id}#brief-{brief}", 303)
@@ -156,10 +169,14 @@ def register_workflow(app: FastAPI, templates: Jinja2Templates):
 
     @app.post("/baselines/{draft_id}/confirm")
     def confirm(request: Request, draft_id: UUID, command_id: CommandID, expected_version: Version,
-                csrf_token: Csrf = None):
+                csrf_token: Csrf = None, knowledge_seen: Annotated[list[UUID] | None, Form()] = None,
+                knowledge_ids: Annotated[list[UUID] | None, Form()] = None,
+                knowledge_skip_reason: Annotated[str, Form(max_length=1000)] = ""):
         with app.state.transaction() as tx:
             actor = check_org_write(tx, request, csrf_token).actor
-            base = confirm_baseline(tx, actor, draft_id, expected_version, command_id=command_id)
+            base = confirm_baseline(tx, actor, draft_id, expected_version, command_id=command_id,
+                                    knowledge_seen=knowledge_seen, knowledge_ids=knowledge_ids,
+                                    knowledge_skip_reason=knowledge_skip_reason)
         return RedirectResponse(f"/projects/{base.project_id}#brief-{base.brief_id}", 303)
 
     @app.post("/briefs/{brief_id}/plan")

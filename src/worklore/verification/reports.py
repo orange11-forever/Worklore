@@ -8,6 +8,7 @@ from worklore.agents.ports import ModelCall, ModelError, log_call
 from worklore.agents.runtime import reserve_call
 from worklore.agents.tester import Explanation
 from worklore.identity.session import lock_organization
+from worklore.knowledge.checklists import suggest
 from worklore.tasks.handoff import complete, live_task
 from worklore.verification import runner, wl128
 from worklore.verification.artifacts import coverage_valid, digest, verify_inputs
@@ -126,5 +127,10 @@ def verify(transaction, model, lease):
              outcome.passed, raw.tests_passed, raw.log.replace("\x00","�"), summary.explanation, summary.steps),
         ).fetchone()
         if complete(tx, lease, report["id"]):
-            route_result(tx, report["id"])
+            if route_result(tx, report["id"]) == "review" and number > 1:
+                previous = tx.execute(
+                    "SELECT id FROM verification_reports WHERE task_id=%s AND round=%s",
+                    (lease.task_id, number - 1),
+                ).fetchone()
+                suggest(tx, [previous["id"], report["id"]])
             return report

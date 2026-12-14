@@ -39,6 +39,7 @@ from worklore.identity.session import (
     matches_csrf,
     open_session,
 )
+from worklore.knowledge.routes import register_knowledge
 from worklore.organizations.invitations import register_invitation_routes
 from worklore.organizations.members import register_member_routes
 from worklore.organizations.workspaces import register_workspace_routes
@@ -181,6 +182,7 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
     register_workflow(app, templates)
     register_verification(app, templates)
     register_reviews(app, templates)
+    register_knowledge(app, templates)
 
     @app.get("/preferences/theme")
     def theme_fallback(theme: str = "system", next: str | None = None):

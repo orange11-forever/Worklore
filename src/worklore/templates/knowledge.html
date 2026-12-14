@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% from "components/status.html" import status_chip %}
+
+{% block title %}项目经验 · {{ project.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}
+<a href="/projects/{{ project.id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span>
+<span class="wl-breadcrumbs__cur">经验</span>
+{% endblock %}
+
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head"><h1>项目经验</h1></header>
+  <p class="wl-error" id="session-error" role="alert" hidden></p>
+  {% if not proposals %}<p class="wl-muted">还没有项目经验。</p>{% endif %}
+  {% for proposal in proposals %}
+  {% set versions = history.get(proposal.id, []) %}
+  {% set current = proposal if owner or proposal.state == 'active' else versions[0] %}
+  {% set labels = {'pending': '待收录', 'active': '已收录', 'discarded': '已丢弃', 'retracted': '已撤回'} %}
+  <section class="wl-panel" id="proposal-{{ proposal.id }}">
+    <div class="wl-panel__head">
+      <h2 class="wl-copy">{{ current.check_text }}</h2>
+      {% if owner or proposal.state in ['active','retracted'] %}
+      {{ status_chip('ok' if proposal.state == 'active' else 'neutral', labels[proposal.state]) }}
+      {% else %}{{ status_chip('neutral', '历史版本') }}{% endif %}
+    </div>
+    <p>{{ current.category }}{% if versions and proposal.state == 'active' %} · V{{ versions[0].number }}{% endif %}</p>
+    <p>来源 <a href="/projects/{{ project.id }}#brief-{{ proposal.source_brief_id }}">{{ proposal.source_brief_title }} · 基线 V{{ proposal.source_baseline_version }}</a></p>
+    <dl>
+      <dt>反例 · R{{ proposal.verification.failure_round }}</dt>
+      <dd>清除负责人后，状态从「{{ proposal.counterexample.expected.state.status }}」变为「{{ proposal.counterexample.actual.state.status or '未筛选' }}」。</dd>
+      <dt>复验 · R{{ proposal.verification.success_round }}</dt>
+      <dd>保留状态「{{ proposal.verification.observed.state.status }}」，独立检查与回归用例通过。<a href="/tasks/{{ proposal.source_task_id }}">查看验证记录</a></dd>
+    </dl>
+    {% if versions %}
+    <details>
+      <summary>已收录版本</summary>
+      <ul>
+        {% for revision in versions %}
+        <li>V{{ revision.number }} · {{ revision.category }} · {{ revision.check_text }}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% if manager and proposal.state in ['pending','active'] %}
+    <div class="wl-actions">
+      <form method="post" action="/projects/{{ project.id }}/knowledge/{{ proposal.id }}">
+        {{ account_fields(shell, uuid4(), proposal.version) }}
+        {% if proposal.state == 'pending' %}
+        <button type="submit" name="action" value="accept" class="wl-btn wl-btn--primary" data-write>收录</button>
+        <button type="submit" name="action" value="discard" class="wl-btn wl-btn--secondary" data-write>丢弃</button>
+        {% else %}
+        <button type="submit" name="action" value="retract" class="wl-btn wl-btn--secondary" data-write>撤回</button>
+        {% endif %}
+      </form>
+    </div>
+    <details>
+      <summary>修改检查项</summary>
+      {% if proposal.state == 'active' %}<p>保存修改后暂停推荐，重新收录后恢复。</p>{% endif %}
+      <form class="wl-form" method="post" action="/projects/{{ project.id }}/knowledge/{{ proposal.id }}">
+        {{ account_fields(shell, uuid4(), proposal.version) }}
+        <label>适用类别 <input class="wl-input" name="category" maxlength="60" required value="{{ proposal.category }}"></label>
+        <label>检查项 <textarea class="wl-input" name="check_text" maxlength="2000" rows="3" required>{{ proposal.check_text }}</textarea></label>
+        <button type="submit" name="action" value="edit" class="wl-btn wl-btn--secondary" data-write>保存修改</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

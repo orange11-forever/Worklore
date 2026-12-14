@@ -49,7 +49,9 @@ def build_shell(
         NavProject(
             id=str(row["id"]),
             name=row["name"] if project_names[row["name"]] == 1 else f"{row['name']} · @{row['slug']}",
-            sections=("overview", "members", "agents") if "owner" in row["roles"] else ("overview",),
+            sections=("overview", "knowledge", "members", "agents") if "owner" in row["roles"] else (
+                "overview", "knowledge",
+            ),
         )
         for row in project_rows
     )
