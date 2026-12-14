@@ -47,7 +47,7 @@ def pair():
         if rework:
             receipts = []
             reuse = [Reuse(baseline_id=uuid4(), failed_id=reports[0].id, passed_id=reports[1].id,
-                           adopted=True, verified=True, live=True)]
+                           adopted=True, verified=True, live=True, call_ids=[uuid4().hex*2 for _ in range(5)])]
         else:
             receipts = [Receipt(id=uuid4(), report_id=reports[0].id, notes_id=call(2, "notes"),
                                 pr_number=42, approved=True, simulated=False)]
@@ -70,6 +70,14 @@ def test_one_mock_disqualifies_pilot(pair):
     from worklore.pilot.preflight import evaluate
 
     next(c for c in pair[0].calls if c.role == "verify").simulated = True
+    assert evaluate(*pair).status == "failed"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_followup_cannot_borrow_call_from_either_scenario(pair, index):
+    from worklore.pilot.preflight import evaluate
+
+    pair[1].reuse[0].call_ids[0] = pair[index].calls[0].call_id
     assert evaluate(*pair).status == "failed"
 
 
@@ -149,7 +157,7 @@ def test_missing_configuration_blocks_without_contacting_providers(monkeypatch):
     assert "secret" not in str(blockers)
 
 
-def test_preflight_get_only_and_reports_independent_blockers(case, fresh_dsn, monkeypatch):
+def test_preflight_get_only_and_reports_independent_blockers(case, fresh_dsn, monkeypatch, tmp_path):
     import subprocess
 
     import httpx2
@@ -189,9 +197,13 @@ def test_preflight_get_only_and_reports_independent_blockers(case, fresh_dsn, mo
 
     monkeypatch.setattr(httpx2.Client,"request", request)
     monkeypatch.setattr(subprocess,"run", inspect)
-    monkeypatch.setenv("WORKLORE_OBJECTS", "var/test-pilot-preflight")
+    monkeypatch.setenv("WORKLORE_OBJECTS", str(tmp_path / "missing-objects"))
     assert preflight() == []
+    assert not (tmp_path / "missing-objects").exists()
     for key,expected in ((model+"API_KEY","model"),(repo+"TOKEN","repository")):
         with monkeypatch.context() as changed:
             changed.setenv(key,"")
             assert [b.code for b in preflight()] == [expected]
+    with s.tx() as tx:
+        tx.execute("UPDATE actors SET enabled=false WHERE owner_id=%s", (s.peer.id,))
+    assert [b.code for b in preflight()] == ["roles"]

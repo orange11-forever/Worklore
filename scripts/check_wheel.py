@@ -36,6 +36,7 @@ def main() -> None:
         "migrations/018_delivery.sql",
         "migrations/019_knowledge.sql",
         "migrations/020_pilot.sql",
+        "migrations/021_delivery_lineage.sql",
         "delivery/github.py",
         "delivery/reconcile.py",
         "knowledge/checklists.py",

@@ -29,6 +29,12 @@ class PrReceipt:
     base_sha: str
 
 
+class BaseMoved(Drift):
+    def __init__(self, receipt: PrReceipt):
+        super().__init__("已找到对应 PR，但目标分支已移动，请重新验证")
+        self.receipt = receipt
+
+
 class RepositoryPort(Protocol):
     org_id: UUID
     project_id: UUID
@@ -56,8 +62,11 @@ def checked_receipt(receipt: PrReceipt, scope: ApprovalScope) -> PrReceipt:
     if (type(receipt.number) is not int or receipt.number < 1 or receipt.number > 2147483647
             or receipt.url != f"https://github.com/{scope.repository}/pull/{receipt.number}"
             or any(getattr(receipt, name) != getattr(scope, name)
-                   for name in ("repository", "work_branch", "target_branch", "commit_sha", "base_sha"))):
+                   for name in ("repository", "work_branch", "target_branch", "commit_sha"))
+            or not isinstance(receipt.base_sha, str) or not re.fullmatch("[0-9a-f]{40}", receipt.base_sha)):
         raise Drift("PR 回执与批准范围不一致")
+    if receipt.base_sha != scope.base_sha:
+        raise BaseMoved(receipt)
     return receipt
 
 

@@ -36,6 +36,21 @@ def test_simulated_evidence(case, fresh_dsn, monkeypatch, tmp_path):
         export("../escape", dsn=fresh_dsn)
 
 
+def test_new_revision_does_not_inflate_prior_tool_count(case, fresh_dsn):
+    from worklore.pilot.evidence import collect
+
+    s = Scenario(case)
+    first = s.baseline()["id"]
+    s.plan()
+    assert collect(s.project, first, dsn=fresh_dsn).metrics["tool_calls"] == 2
+    assert s.post(s.propose(version=4), version=5).status_code == 303
+    s.plan(version=6)
+    second = s.one("SELECT id FROM baselines WHERE version=2")["id"]
+    for baseline in first, second:
+        report = collect(s.project, baseline, dsn=fresh_dsn)
+        assert report.metrics["tool_calls"] == report.metrics["model_calls"] == 2
+
+
 def test_assistant_must_have_produced_the_shared_version(case, fresh_dsn):
     from worklore.pilot.evidence import collect
 
@@ -74,6 +89,12 @@ def test_exported_report_requires_unchanged_artifacts(case, fresh_dsn, monkeypat
     report = collect(s.project, s.base["id"], dsn=fresh_dsn)
     assert report.metrics["approval_attempts"] == 1
     assert report.metrics["approval_wait_ms"] >= 0
+    # Count the units actually charged, including connector writes but not
+    # model reservations already reflected in the separate model metric.
+    assert report.metrics["tool_calls"] == s.one("SELECT sum(tools_used) n FROM tasks")["n"]
+    assert [e.event for e in report.events if e.task_id == scope.task_id] == [
+        "review_requested", "approved", "delivered",
+    ]
     assert report.reports[0].passed == 4 and report.reports[0].valid
     assert report.receipts[0].approved and report.receipts[0].simulated and not report.live_eligible
     assert all(c.output_id for c in report.calls)
@@ -129,6 +150,23 @@ def test_reuse_requires_mapping_to_the_adopted_check(case, fresh_dsn, monkeypatc
     report = collect(s.project, source, dsn=fresh_dsn)
     assert report.reuse[0].adopted and report.reuse[0].verified
     assert not report.reuse[0].live
+    # Exercise provider accounting in a disposable test schema, with no real connector.
+    with s.tx() as tx:
+        tx.execute("""UPDATE model_calls SET simulated=false,usage='{"total_tokens":12}'
+                   WHERE task_id IN (SELECT id FROM tasks WHERE brief_id=%s)""", (s.brief,))
+    same_owner = collect(s.project, source, dsn=fresh_dsn).reuse[0]
+    assert same_owner.verified and not same_owner.live
+    with s.tx() as tx:
+        tx.execute("UPDATE baselines SET confirmed_by=%s WHERE id=%s", (s.peer.id, s.base["id"]))
+    assert collect(s.project, source, dsn=fresh_dsn).reuse[0].live
+    with s.tx() as tx:
+        tx.execute("""UPDATE model_calls SET usage='{"prompt_tokens":12}'
+                   WHERE task_id=%s""", (s.task("verify")["id"],))
+    assert not collect(s.project, source, dsn=fresh_dsn).reuse[0].live
+    with s.tx() as tx:
+        tx.execute("""UPDATE model_calls SET usage='{"total_tokens":12}',call_id='duplicate'
+                   WHERE task_id IN (SELECT id FROM tasks WHERE brief_id=%s)""", (s.brief,))
+    assert not collect(s.project, source, dsn=fresh_dsn).reuse[0].live
     with s.tx() as tx:
         tx.execute("""UPDATE baselines SET knowledge_decisions=jsonb_set(
                    knowledge_decisions,'{0,check_number}','2') WHERE id=%s""", (s.base["id"],))

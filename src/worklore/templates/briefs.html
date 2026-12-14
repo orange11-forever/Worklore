@@ -1,8 +1,12 @@
 {% from "components/status.html" import status_chip %}
+{% from "components/data.html" import mono_id %}
 {% macro contents(version) %}
 <p class="wl-copy">{{ version.goal }}</p>
 <ol>{% for check in version.checks %}<li class="wl-copy">{{ check }}</li>{% endfor %}</ol>
 <small class="wl-muted">来源 · {{ version.source_ids | length }} 份项目分享</small>
+{% if version.version is defined %}
+<p class="wl-muted">基线编号 {{ mono_id(version.id) }}</p>
+{% endif %}
 {% if version.knowledge_decisions %}
 <h4>经验记录</h4>
 <ul>

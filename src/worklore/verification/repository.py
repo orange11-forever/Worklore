@@ -1,4 +1,4 @@
-"""Build Git objects without checking out, installing hooks, or invoking a remote."""
+"""Build and inspect local Git objects. Only the connector supplies remote credentials."""
 import os
 import re
 import subprocess
@@ -11,7 +11,11 @@ from worklore.verification.runner import BASE_FILES, TEST_PATH, sample_files
 def git(project_id: UUID, *args: str, stdin: str = "", authorization: str | None = None,
         timeout: int = 10) -> str:
     path = Path(os.getenv("WORKLORE_OBJECTS", "var/objects")).resolve() / project_id.hex
-    path.mkdir(parents=True, exist_ok=True)
+    if args and args[0] == "init":
+        path.mkdir(parents=True, exist_ok=True)
+    elif "ls-remote" in args and not path.exists():
+        # A read-only preflight can run before the first local import.
+        path = Path(path.anchor)
     env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="Worklore", GIT_COMMITTER_NAME="Worklore",

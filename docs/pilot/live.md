@@ -7,7 +7,7 @@
 1. 按[团队开通说明](onboarding.md)注册两个独立真人账号。负责人和技术决策人各使用自己的个人助理。指定有项目审核权限的成员验收，可以是第三人。启用协调、研发、测试三个不同的组织智能体，逐一核对角色、工具和模型别名。
 2. 只使用获准的独立 GitHub 测试仓库。目标分支根目录包含 `examples/task-board/` 的三个文件。记录目标分支和基准 SHA，选择未使用的工作分支。不要使用 Worklore 源码仓库。令牌只授权测试仓库，允许读取元数据、读写内容和 PR，不授权自动合并或发布。
 3. 在受控环境分别配置进程。所有 UUID 环境变量前缀中的 ID 均去掉连字符并转成大写。模型进程使用 `WORKLORE_MODEL_<ORG>_` 下的 `BASE_URL`、`API_KEY`、`DEFAULT` 及实际使用的 `FAST`、`REASONING`。连接器使用 `WORKLORE_CONNECTOR_ORG`、`WORKLORE_CONNECTOR_PROJECT` 和 `WORKLORE_GITHUB_<ORG>_<PROJECT>_` 下的 `REPOSITORY`、`TOKEN`、`WORK_BRANCH`、`TARGET_BRANCH`。Web、worker、连接器和导出进程使用同一数据库和 `WORKLORE_OBJECTS`。仅给需使用凭据的进程提供相应变量。
-4. 为导出和核验进程设置独立、随机的 `WORKLORE_PILOT_SIGNING_KEY`，至少 32 个字符。密钥、原始操作记录和导出包不入库。预检进程需要读取所有上述配置。预检只读数据库、模型列表、GitHub 仓库与 PR 列表、远端分支和本机 Docker 镜像。它不发推理请求、不推送、不创建 PR。模型服务需支持 HTTPS 和带凭据的 `GET <BASE_URL>/models`。不支持该接口时只能判为连通性未确认。预检不能证明模型实际能推理、具备足够额度或令牌实际能创建 PR。
+4. 为导出和核验进程设置独立、随机的 `WORKLORE_PILOT_SIGNING_KEY`，至少 32 个字符。密钥、原始操作记录和导出包不入库。预检进程需要读取所有上述配置。预检只读数据库、模型列表、GitHub 仓库与 PR 列表、远端分支和本机 Docker 镜像。它不发推理请求、不推送、不创建 PR。模型服务需支持 HTTPS（本机回环地址也允许 HTTP）和带凭据的 `GET <BASE_URL>/models`。不支持该接口时只能判为连通性未确认。预检不能证明模型实际能推理、具备足够额度或令牌实际能创建 PR。
 
 先运行 `uv run worklore migrate` 和 `uv run worklore runner-build`。在获准的测试环境用 `uv run worklore connector --import-base` 导入基准，核对输出 SHA。运行 `uv run worklore preflight`。退出码 2 表示存在阻塞项，逐项修复后复查。预检通过后才能开始记录真实试点。
 
@@ -56,6 +56,6 @@
 
 ## 导出和只读验收
 
-用 `uv run worklore evidence --scenario <基线 UUID>` 导出对应的 `var/evidence/<基线 UUID>/summary.json`。含模拟调用或模拟交付的记录标为 `rehearsal`。输入引用、模型和供应商调用编号均用摘要关联，按日志 UUID 在受控系统中核对原始编号。包内包含执行者、报告、回执、采纳结果、缺项和指标。对比 `metrics.delivery_ms` 和 `control_ms` 时同时列出转述、修复轮数、审批等待、模型消耗、工具次数和质量结果。
+在项目概览中复制已确认的基线编号，用 `uv run worklore evidence --scenario <基线 UUID>` 导出对应的 `var/evidence/<基线 UUID>/summary.json`。含模拟调用或模拟交付的记录标为 `rehearsal`。输入引用、模型和供应商调用编号均用摘要关联，按日志 UUID 在受控系统中核对原始编号。包内包含执行者、报告、回执、采纳结果、缺项和指标。对比 `metrics.delivery_ms` 和 `control_ms` 时同时列出转述、修复轮数、审批等待、模型消耗、工具次数和质量结果。
 
 将两个已签名文件的路径依次设置为 `WORKLORE_STANDARD_EVIDENCE`、`WORKLORE_REWORK_EVIDENCE`，使用相同签名密钥执行 `uv run pytest tests/live/test_pilot_evidence.py -m live -q`。此步骤仅读取文件。证据缺失或签名不符时阻塞，模拟记录、角色缺证、错误交付或返工链不完整时不通过。两包通过且原始记录复核无误后，才能登记真实试点验收。

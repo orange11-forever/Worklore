@@ -6,7 +6,13 @@ from fastapi import HTTPException
 
 from worklore.db import transaction as db_transaction
 from worklore.delivery.approval import ApprovalScope, Candidate, changed
-from worklore.delivery.port import Drift, PushReceipt, assert_target, checked_receipt
+from worklore.delivery.port import (
+    BaseMoved,
+    Drift,
+    PushReceipt,
+    assert_target,
+    checked_receipt,
+)
 from worklore.delivery.service import Delivery, authorized_scope
 from worklore.tasks import events
 from worklore.verification.artifacts import digest
@@ -42,7 +48,7 @@ def _status(tx, operation_id, status, reason):
     return Delivery.from_row(row)
 
 
-def _guard(tx, scope, operation_id, action=None):
+def _guard(tx, scope, operation_id, action=None, *, prior_pr=None):
     if authorized_scope(tx, scope.decision_id) != scope:
         raise changed()
     if action:
@@ -55,8 +61,10 @@ def _guard(tx, scope, operation_id, action=None):
             raise Drift("交付工具额度不足，请核对任务并重新申请")
         column = {"push": "push_started_at", "create_pr": "pr_started_at"}[action]
         if not tx.execute(
-            f"UPDATE deliveries SET {column}=clock_timestamp() WHERE id=%s AND {column} IS NULL RETURNING id",
-            (operation_id,),
+            f"""UPDATE deliveries SET {column}=clock_timestamp(),
+                   expected_pr_number=coalesce(expected_pr_number,%s)
+                WHERE id=%s AND {column} IS NULL RETURNING id""",
+            (prior_pr, operation_id),
         ).fetchone():
             raise RuntimeError("操作已发出，无法确认响应")
 
@@ -74,14 +82,20 @@ def _resume(transaction, repo, op, scope):
     if head and not op["push_started_at"]:
         with transaction() as tx:
             known = tx.execute(
-                """SELECT commit_sha,pr_number,pr_started_at FROM deliveries WHERE project_id=%s AND org_id=%s
-                     AND repository=%s AND work_branch=%s AND target_branch=%s AND simulated=%s
-                     AND pushed_at IS NOT NULL AND id<>%s ORDER BY pushed_at DESC LIMIT 1""",
-                (scope.project_id, scope.org_id, scope.repository, scope.work_branch, scope.target_branch,
+                """SELECT d.commit_sha,coalesce(d.pr_number,d.expected_pr_number) AS pr_number,d.pr_started_at,
+                          prev.brief_id = current_task.brief_id AS same_brief
+                   FROM deliveries d JOIN tasks prev ON prev.id=d.task_id
+                   JOIN tasks current_task ON current_task.id=%s
+                   WHERE d.project_id=%s AND d.org_id=%s AND d.repository=%s AND d.work_branch=%s
+                     AND d.target_branch=%s AND d.simulated=%s AND d.pushed_at IS NOT NULL AND d.id<>%s
+                   ORDER BY d.pushed_at DESC LIMIT 1""",
+                (scope.task_id, scope.project_id, scope.org_id, scope.repository, scope.work_branch, scope.target_branch,
                  op["simulated"], operation_id),
             ).fetchone()
         if not known or head != known["commit_sha"]:
             raise Drift("工作分支已有未核对的内容")
+        if not known["same_brief"]:
+            raise Drift("工作分支已用于另一条需求，请指定空闲分支并重新审批")
         previous = repo.find_pr(replace(scope, commit_sha=head))
         if known["pr_number"] and (not previous or previous.number != known["pr_number"]):
             raise Drift("无法确认原有 PR")
@@ -90,6 +104,7 @@ def _resume(transaction, repo, op, scope):
         if previous:
             known["pr_number"] = checked_receipt(previous, replace(scope, commit_sha=head)).number
 
+    expected_number = op["pr_number"] or op["expected_pr_number"] or (known and known["pr_number"])
     if head != scope.commit_sha:
         if op["pushed_at"] or (head and op["push_started_at"]):
             raise Drift("工作分支已变化，请重新整合并验证")
@@ -98,7 +113,7 @@ def _resume(transaction, repo, op, scope):
         if repo.read_base() != scope.base_sha:
             raise Drift("目标分支已变化，请重新整合并验证")
         with transaction() as tx:
-            _guard(tx, scope, operation_id, "push")
+            _guard(tx, scope, operation_id, "push", prior_pr=expected_number)
         pushed = repo.push(scope, expected=head)
         if pushed != PushReceipt(scope.work_branch, scope.commit_sha):
             raise Drift("推送回执不匹配")
@@ -110,7 +125,7 @@ def _resume(transaction, repo, op, scope):
 
     receipt = repo.find_pr(scope)
     if receipt is None:
-        if op["pr_started_at"] or op["pr_number"] or (known and known["pr_number"]):
+        if op["pr_started_at"] or expected_number:
             raise RuntimeError("无法确认原有 PR")
         if repo.read_head(scope.work_branch) != scope.commit_sha or repo.read_base() != scope.base_sha:
             raise Drift("分支已变化，保留已推送的提交，请重新验证")
@@ -119,7 +134,6 @@ def _resume(transaction, repo, op, scope):
         receipt = repo.create_pr(scope)
 
     checked_receipt(receipt, scope)
-    expected_number = op["pr_number"] or (known and known["pr_number"])
     if expected_number and expected_number != receipt.number:
         raise Drift("PR 编号发生变化")
     with transaction() as tx:
@@ -160,6 +174,17 @@ def reconcile(operation_id: UUID, *, transaction=db_transaction, repository=None
             if task["state"] == "cancelled":
                 return _status(mutex, operation_id, "cancelled", "任务已取消，保留已有外部操作")
             return _status(mutex, operation_id, "needs_review", "授权或审批已改变，请重新核对")
+        except BaseMoved as exc:
+            # GitHub acknowledged the scoped PR, but its base has advanced.
+            # Keep the link without treating the stale evidence as delivery.
+            receipt = exc.receipt
+            if receipt.commit_sha == scope.commit_sha:
+                mutex.execute(
+                    """UPDATE deliveries SET pr_number=%s,pr_url=%s WHERE id=%s
+                       AND coalesce(pr_number,expected_pr_number,%s)=%s""",
+                    (receipt.number, receipt.url, operation_id, receipt.number, receipt.number),
+                )
+            return _status(mutex, operation_id, "needs_review", str(exc))
         except Drift as exc:
             return _status(mutex, operation_id, "needs_review", str(exc))
         except (OSError, RuntimeError, ValueError):

@@ -121,5 +121,11 @@ def _connect(args):
     if not decisions:
         print("当前项目没有待执行的批准。")
     for row in decisions:
-        result = deliver(row["output_id"], repository=repo)
+        try:
+            result = deliver(row["output_id"], transaction=transaction, repository=repo)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409):
+                raise
+            print(row["output_id"], "审批已失效，请重新核对")
+            continue
         print(result.id, result.status)

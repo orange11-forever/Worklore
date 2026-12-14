@@ -118,6 +118,24 @@ def test_wrong_receipt_is_not_success(approved, monkeypatch):
     assert not s.one("SELECT id FROM deliveries WHERE delivered_at IS NOT NULL")
 
 
+def test_pr_created_while_target_moves_retains_link(approved, monkeypatch):
+    from worklore.delivery.port import checked_receipt
+
+    s, scope, repo = approved
+    create = repo.create_pr
+
+    def moved(scope):
+        return checked_receipt(replace(create(scope), base_sha="b" * 40), scope)
+
+    monkeypatch.setattr(repo, "create_pr", moved)
+    operation = deliver(s, scope, repo)
+    assert operation.status == "needs_review"
+    assert operation.pr_number == 1 and operation.pr_url == repo.pr.url
+    assert recover(s, operation, repo) == operation
+    assert repo.writes == ["push", "create_pr"]
+    assert s.task("deliver")["state"] != "done"
+
+
 def test_reapproval_can_finish_a_known_partial_push(approved, monkeypatch):
     s, scope, repo = approved
     with monkeypatch.context() as patch:
@@ -132,7 +150,29 @@ def test_reapproval_can_finish_a_known_partial_push(approved, monkeypatch):
     assert recover(s, first, repo).status == "needs_review"
 
 
-def test_approved_update_reuses_open_pr(approved, monkeypatch):
+def test_unrelated_brief_cannot_take_over_the_work_branch(approved):
+    from tests.test_artifacts import code
+    from worklore.worker import run_once
+
+    s, scope, repo = approved
+    assert deliver(s, scope, repo).status == "delivered"
+    s.path = f"/projects/{s.project}"
+    s.base = s.baseline()
+    s.plan()
+    s.answers["implement"] = {"path": "filter.mjs", "source": code("fixed") + "// Another request\n"}
+    s.prepare()
+    assert run_once(s.tx, s)
+    s.report = s.one("SELECT * FROM verification_reports WHERE baseline_id=%s", (s.base["id"],))
+    s.launch = f"/reports/{s.report['id']}/reviews"
+    other = s.approve()
+    result = deliver(s, other, repo)
+    assert result.status == "needs_review"
+    assert repo.writes == ["push", "create_pr"]
+    assert repo.read_head(scope.work_branch) == scope.commit_sha
+
+
+@pytest.mark.parametrize("lost_update", [False, True])
+def test_approved_update_reuses_open_pr(approved, monkeypatch, lost_update):
     from tests.test_artifacts import code
     from worklore.worker import run_once
 
@@ -151,6 +191,17 @@ def test_approved_update_reuses_open_pr(approved, monkeypatch):
     assert new.commit_sha != scope.commit_sha
     after(monkeypatch, repo, "push",
           lambda: setattr(repo, "pr", replace(repo.pr, commit_sha=repo.read_head(new.work_branch))))
-    second = deliver(s, new, repo)
+    if lost_update:
+        after(monkeypatch, repo, "push", lost)
+        operation = deliver(s, new, repo)
+        assert operation.status == "unknown"
+        previous = repo.pr
+        repo.pr = None
+        assert recover(s, operation, repo).status == "unknown"
+        assert repo.writes == ["push", "create_pr", "push"]
+        repo.pr = previous
+        second = recover(s, operation, repo)
+    else:
+        second = deliver(s, new, repo)
     assert second.status == "delivered" and second.pr_number == first.pr_number
     assert repo.writes == ["push", "create_pr", "push"]

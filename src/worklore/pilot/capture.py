@@ -11,7 +11,7 @@ from worklore.pilot.evidence import (
     Report,
     Reuse,
 )
-from worklore.pilot.preflight import DUTIES
+from worklore.pilot.preflight import DUTIES, check_calls
 from worklore.verification import runner, wl128
 from worklore.verification.artifacts import digest, file_digest
 from worklore.verification.reports import command_digest, evidence_key
@@ -19,6 +19,13 @@ from worklore.verification.repository import read_tree
 
 EVENTS = {"offered", "claimed", "done", "returned", "reassigned", "verified", "approved",
           "rejected", "paused", "blocked", "cancelled", "delivered", "reassign", "handoff_timeout"}
+REVIEW_EVENTS = {
+    "申请审核": "review_requested",
+    "已批准，尚未向外部仓库交付": "approved",
+    "已退回，请补充交付说明后重新申请": "review_returned",
+    "已拒绝本次交付申请": "review_rejected",
+    "已核对交付回执": "delivered",
+}
 
 
 def _records(tx, base):
@@ -59,7 +66,7 @@ def _records(tx, base):
                 FROM delivery_notes n JOIN verification_reports r ON r.id=n.report_id
                 WHERE r.baseline_id=%(id)s AND n.org_id=%(org_id)s AND n.project_id=%(project_id)s
            )
-           SELECT c.*,t.kind,
+           SELECT c.*,t.kind,o.run_output,
               CASE WHEN c.role=t.kind AND c.status='completed'
                      AND (o.author IS NULL OR o.author=c.actor_id)
                      AND c.input_refs[1:cardinality(o.refs)]=o.refs
@@ -163,7 +170,7 @@ def _reuse(tx, base):
         target = tx.execute("SELECT * FROM baselines WHERE id=%s", (row["id"],)).fetchone()
         records = _records(tx, target)
         reports = _reports(tx, target, records)
-        verified, live = None, False
+        verified, live, calls = None, False, []
         if reports and row["decision"] == "adopt":
             last = reports[-1]
             suite = tx.execute("SELECT mapping FROM artifacts WHERE id=%s", (last.suite_id,)).fetchone()
@@ -172,12 +179,12 @@ def _reuse(tx, base):
                         and type(number) is int and 1 <= number <= len(target["checks"])
                         and target["checks"][number-1] == row["check_text"]
                         and suite["mapping"]["clear_owner"]["check"] == number)
-            outputs = {r["output"] for r in records if r["call_id"] and r["input_refs"] and r["usage"]}
-            live = (not any(r["simulated"] for r in records)
-                    and {last.id, last.suite_id, last.patch_id} <= outputs)
+            calls = [_redact(r) for r in records]
+            errors, _ = check_calls(calls, reports, _participants(tx, target, calls))
+            live = not errors and target["confirmed_by"] != base["confirmed_by"]
         reuse.append(Reuse(baseline_id=row["id"], failed_id=row["source_failed_report_id"],
                            passed_id=row["source_report_id"], adopted=row["decision"] == "adopt",
-                           verified=verified, live=live))
+                           verified=verified, live=live, call_ids=[c.call_id for c in calls if c.completed and c.call_id]))
     return reuse
 
 
@@ -212,22 +219,34 @@ def _deliveries(tx, base):
     return receipts, delivered_at
 
 
-def capture(tx, base, observation):
-    records = _records(tx, base)
-    calls = [_redact(r) for r in records]
-    tasks = tx.execute("SELECT * FROM tasks WHERE baseline_id=%s", (base["id"],)).fetchall()
-    ids = list({t["id"] for t in tasks} | {c.task_id for c in calls})
+def _participants(tx, base, calls):
     actors = {(c.actor_id, DUTIES[c.role]) for c in calls}
     actors.update((r["actor_id"], DUTIES[r["kind"]]) for r in tx.execute(
         """SELECT a.actor_id,t.kind FROM task_assignees a JOIN tasks t ON t.id=a.task_id
            WHERE t.baseline_id=%s UNION SELECT a.executor_id,t.kind FROM task_runs a
            JOIN tasks t ON t.id=a.task_id WHERE t.baseline_id=%s""", (base["id"], base["id"]),
     ))
-    events = [Event(**e) for e in tx.execute(
+    return [Member(actor_id=a, role=r) for a,r in sorted(actors)]
+
+
+def capture(tx, base, observation):
+    records = _records(tx, base)
+    calls = [_redact(r) for r in records]
+    tasks = tx.execute("SELECT * FROM tasks WHERE baseline_id=%s", (base["id"],)).fetchall()
+    events = [Event(**(e | {"event": REVIEW_EVENTS.get(e["event"], e["event"])})) for e in tx.execute(
         """SELECT task_id,event,version FROM task_events WHERE task_id=ANY(%s) AND event=ANY(%s)
-           ORDER BY created_at,id""", ([t["id"] for t in tasks], list(EVENTS)),
+           ORDER BY created_at,id""", ([t["id"] for t in tasks], [*EVENTS, *REVIEW_EVENTS]),
     )]
-    tools = tx.execute("SELECT count(*) AS n FROM call_reservations WHERE task_id=ANY(%s)", (ids,)).fetchone()
+    # Graph tasks own their budgets (including connector writes). Preparation
+    # tasks span revisions, so charge only the epoch producing each selected output.
+    prep = tx.execute(
+        """SELECT count(*) AS n FROM call_reservations c JOIN task_runs a USING (task_id,epoch)
+           JOIN tasks t ON t.id=a.task_id AND t.org_id=a.org_id
+           WHERE t.project_id=%s AND t.org_id=%s AND t.baseline_id IS NULL
+             AND a.output_id=ANY(%s) AND a.outcome='done' AND c.action<>'model'""",
+        (base["project_id"], base["org_id"], [r["run_output"] for r in records if r["run_output"]]),
+    ).fetchone()
+    tools = prep["n"] + sum(t["tools_used"] for t in tasks)
     approval = tx.execute(
         """SELECT count(*) AS n,sum(extract(epoch FROM (d.created_at-q.created_at))*1000)::bigint AS ms
            FROM review_requests q JOIN verification_reports r ON r.id=q.report_id
@@ -240,10 +259,10 @@ def capture(tx, base, observation):
     metrics = {"manual_relays": observation.manual_relays if observation else None,
                    "control_ms": observation.control_ms if observation else None, "delivery_ms": elapsed,
                    "pr_count": sum(bool(r.pr_number) for r in receipts), "approval_attempts": approval["n"],
-                   "approval_wait_ms": approval["ms"], "tool_calls": tools["n"], "model_calls": len(calls),
+                   "approval_wait_ms": approval["ms"], "tool_calls": tools, "model_calls": len(calls),
                    "tokens": sum(c.tokens for c in calls) if all(c.tokens is not None for c in calls) else None,
                    "rework_rounds": sum(t["repair_count"] for t in tasks), "adoptions": sum(r.adopted for r in reuse)}
     return EvidenceBundle(org_id=base["org_id"], project_id=base["project_id"], scenario_id=base["id"],
                           brief_id=base["brief_id"], observation=observation,
-                          participants=[Member(actor_id=a, role=r) for a,r in sorted(actors)], calls=calls,
+                          participants=_participants(tx, base, calls), calls=calls,
                           reports=reports, receipts=receipts, reuse=reuse, events=events, metrics=metrics)

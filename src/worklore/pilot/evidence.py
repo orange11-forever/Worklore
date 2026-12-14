@@ -75,6 +75,7 @@ class Reuse(Record):
     adopted: bool
     verified: bool | None
     live: bool
+    call_ids: list[Hash]
 
 
 class Event(Record):

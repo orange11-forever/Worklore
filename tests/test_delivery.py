@@ -150,3 +150,28 @@ def test_independent_rework_trial(case, monkeypatch, tmp_path):
     assert "rework" in first.input_refs and "rework" not in second.input_refs
     assert second.inputs["failure"]["source"] == code("faulty")
     assert not repo.writes and not s.one("SELECT id FROM deliveries")
+
+
+def test_stale_approval_does_not_starve_other_deliveries(approved, fresh_dsn, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from worklore import cli
+    from worklore.delivery.github import GitHub
+
+    s, scope, repo = approved
+    # Another pending delivery in the same project lost its approval before this pass.
+    s.path = f"/projects/{s.project}"
+    other = s.baseline()
+    s.plan()
+    with s.tx() as tx:
+        tx.execute("""UPDATE tasks SET state='approved',output_id=gen_random_uuid(),
+                      created_at=created_at-interval '1 day' WHERE kind='deliver' AND baseline_id=%s""",
+                   (other["id"],))
+    monkeypatch.setattr(cli, "transaction", s.tx)
+    monkeypatch.setenv("WORKLORE_DATABASE_URL", fresh_dsn)
+    monkeypatch.setattr(GitHub, "from_env", lambda *args: repo)
+    monkeypatch.setenv("WORKLORE_CONNECTOR_ORG", str(scope.org_id))
+    monkeypatch.setenv("WORKLORE_CONNECTOR_PROJECT", str(scope.project_id))
+    cli._connect(SimpleNamespace(import_base=False, import_rework=None, reconcile=None))
+    assert repo.writes == ["push", "create_pr"]
+    assert "delivered" in capsys.readouterr().out
