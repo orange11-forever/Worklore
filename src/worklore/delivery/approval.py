@@ -104,7 +104,7 @@ def source(tx, report_id, org_id):
            WHERE r.id=%s AND t.org_id=%s AND v.kind='verify' AND v.state='done' AND v.output_id=r.id AND r.success""",
         (report_id, org_id),
     ).fetchone()
-    if not row or row["state"] not in ("waiting", "approved"):
+    if not row or row["state"] not in ("waiting", "approved") or row["repository"].startswith("rework/"):
         raise changed()
     return row
 
@@ -271,9 +271,17 @@ def decide(tx: Tx, reviewer: Actor, review_id: UUID, decision: str, *, reason=""
     return Decision(**saved)
 
 
-def check_approval(tx: Tx, decision_id: UUID, current: Candidate) -> ApprovalScope:
+def check_approval(tx: Tx, decision_id: UUID, current: Candidate | None = None) -> ApprovalScope:
     """A cached candidate is only a comparison value. Re-read authority and evidence in this transaction."""
-    row, note, live = _live(tx, current.report_id)
-    if (current != live or decision_id != note["decision_id"] or not matches(row, note, live, approved=True)):
+    record = tx.execute(
+        """SELECT q.report_id FROM review_requests q JOIN review_decisions d
+           ON d.review_id=q.id AND d.reviewer_id=q.reviewer_id AND d.fingerprint=q.fingerprint
+           WHERE d.id=%s AND d.decision='approve'""", (decision_id,),
+    ).fetchone()
+    if not record:
+        raise changed()
+    row, note, live = _live(tx, record["report_id"])
+    if ((current is not None and current != live) or decision_id != note["decision_id"]
+            or not matches(row, note, live, approved=True)):
         raise changed()
     return ApprovalScope(**asdict(live), review_id=note["review_id"], decision_id=decision_id)

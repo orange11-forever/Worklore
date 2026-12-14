@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "components/data.html" import kv_list %}
+{% block title %}交付记录 · {{ project.name }} · Worklore{% endblock %}
+{% block breadcrumbs %}<a href="/projects/{{ project.id }}">{{ project.name }}</a>
+<span class="wl-breadcrumbs__sep" aria-hidden="true">/</span><a href="/tasks/{{ op.task_id }}">审批与交付</a>{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>{{ "演练交付" if op.simulated else "交付记录" }} · {{ label }}</h1>
+    {% if op.reason %}<p class="wl-copy" role="status">{{ op.reason }}</p>{% endif %}
+    {% if op.simulated %}<p>本次使用本地测试仓库，PR 为模拟回执。</p>{% endif %}
+  </header>
+  <section class="wl-panel">
+    <h2>已执行的操作</h2>
+    <p>工作分支 · {{ '已推送' if op.pushed_at else '等待核对' if op.push_started_at else '未推送' }}</p>
+    {% if op.pr_number %}
+      <p>{% if op.simulated %}PR #{{ op.pr_number }}{% else %}
+        <a href="{{ op.pr_url }}" rel="noreferrer">PR #{{ op.pr_number }}</a>{% endif %} · 已收到回执</p>
+    {% else %}<p>PR · {{ '等待核对' if op.pr_started_at else '尚无回执' }}</p>{% endif %}
+    {% if op.status != "delivered" %}
+      <p>请核对远端分支、提交和 PR。若基准已变化，请重新导入、验证并申请审核。已推送的分支会保留。</p>
+    {% endif %}
+  </section>
+  <section class="wl-panel">
+    <h2>批准范围</h2>
+    {{ kv_list([('项目', project.name), ('仓库', op.repository), ('分支', op.work_branch ~ ' → ' ~ op.target_branch),
+                ('基准提交', op.base_sha), ('待交付提交', op.commit_sha), ('操作编号', op.id)]) }}
+    <div class="wl-actions"><a href="/reviews/{{ op.review_id }}">核对原审批与验证报告</a>
+      <a href="/tasks/{{ op.task_id }}">查看交付任务</a></div>
+  </section>
+</div>
+{% endblock %}

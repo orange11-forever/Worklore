@@ -8,7 +8,8 @@ from uuid import UUID
 from worklore.verification.runner import BASE_FILES, TEST_PATH, sample_files
 
 
-def git(project_id: UUID, *args: str, stdin: str = "") -> str:
+def git(project_id: UUID, *args: str, stdin: str = "", authorization: str | None = None,
+        timeout: int = 10) -> str:
     path = Path(os.getenv("WORKLORE_OBJECTS", "var/objects")).resolve() / project_id.hex
     path.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP")}
@@ -16,12 +17,15 @@ def git(project_id: UUID, *args: str, stdin: str = "") -> str:
                GIT_AUTHOR_NAME="Worklore", GIT_COMMITTER_NAME="Worklore",
                GIT_AUTHOR_EMAIL="worker@worklore.invalid", GIT_COMMITTER_EMAIL="worker@worklore.invalid",
                GIT_AUTHOR_DATE="2000-01-01T00:00:00Z", GIT_COMMITTER_DATE="2000-01-01T00:00:00Z")
+    if authorization:
+        env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraHeader",
+                   GIT_CONFIG_VALUE_0="Authorization: " + authorization)
     try:
         proc = subprocess.run(["git", "--no-replace-objects", *args], cwd=path, env=env, input=stdin.encode(),
-                              capture_output=True, timeout=10, check=True)
+                              capture_output=True, timeout=timeout, check=True)
         return proc.stdout.decode("utf8")
     except (OSError, subprocess.SubprocessError, UnicodeError):
-        raise RuntimeError("本地 Git 对象库不可用，请检查磁盘和基准提交") from None
+        raise RuntimeError("无法完成 Git 操作，请核对仓库、基准和访问权限") from None
 
 
 def _sha(text):
