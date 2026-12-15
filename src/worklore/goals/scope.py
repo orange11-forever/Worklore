@@ -77,6 +77,10 @@ def resolve_refs(tx: Tx, actor: Actor, project_id: UUID, ids: tuple[UUID, ...]) 
     ).fetchall()
     if len(rows) != len(ids):
         raise unavailable()
+    sources = [r["id"] for r in rows if r["kind"] in ("file", "issue")]
+    if sources:
+        from worklore.sources.sync import check_entries
+        check_entries(tx, actor, project_id, sources)
     index = {}
     for row in rows:
         ref = _ref(row)
@@ -89,7 +93,7 @@ def resolve_refs(tx: Tx, actor: Actor, project_id: UUID, ids: tuple[UUID, ...]) 
             ).fetchone()
             if not share or str(share["source_version"]) != ref.revision:
                 raise unavailable()
-        elif ref.kind != "instruction":
+        elif ref.kind not in ("instruction", "issue", "file"):
             raise unavailable()
         index[ref.id] = ref
     return tuple(index[key] for key in ids)

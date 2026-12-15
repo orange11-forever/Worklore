@@ -38,6 +38,14 @@ def main() -> None:
     commands.add_parser("preflight", help="只读核对真实试点所需配置")
     worker = commands.add_parser("worker", help="投递交接、领取任务并续租")
     worker.add_argument("--once", action="store_true", help="最多处理一项任务后退出")
+    register = commands.add_parser("source-register", help="按本机可信目录登记只读来源")
+    register.add_argument("--org", type=UUID, required=True)
+    register.add_argument("--project", type=UUID, required=True)
+    register.add_argument("--alias", required=True)
+    sync = commands.add_parser("source-sync", help="仅同步经批准的项目快照")
+    sync.add_argument("--binding", type=UUID, required=True)
+    sync.add_argument("--origin", choices=["local", "github"], required=True)
+    sync.add_argument("--issue", type=int)
     web = commands.add_parser("web", help="启动本地网页")
     web.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
@@ -45,7 +53,17 @@ def main() -> None:
     try:
         if args.command in ("connector", "evidence", "preflight"):
             load_dotenv(Path.cwd() / ".env")
-        if args.command == "connector":
+        if args.command == "source-register":
+            from worklore.sources.catalog import register as register_source
+
+            with transaction() as tx:
+                key = register_source(tx, args.org, args.project, args.alias)
+            print("来源编号", key)
+        elif args.command == "source-sync":
+            from worklore.sources.sync import refresh
+
+            print("快照编号", refresh(args.binding, origin=args.origin, issue=args.issue, transaction=transaction))
+        elif args.command == "connector":
             _connect(args)
         elif args.command == "evidence":
             from worklore.pilot.evidence import export
