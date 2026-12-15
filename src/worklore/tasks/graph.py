@@ -49,7 +49,7 @@ def candidates(tx: Tx, project_id: UUID, capability: str):
 def current_baseline(tx, baseline_id):
     row = tx.execute(
         """SELECT v.*, b.title FROM baselines v JOIN briefs b ON b.id=v.brief_id
-           WHERE v.id=%s AND v.version=b.baseline_version FOR SHARE OF b""", (baseline_id,)
+           WHERE v.id=%s AND v.version=b.baseline_version AND b.workflow='wl128' FOR SHARE OF b""", (baseline_id,)
     ).fetchone()
     if not row:
         raise HTTPException(409, "需求版本已变更，请重新分工")
