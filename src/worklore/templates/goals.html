@@ -20,7 +20,7 @@
       <h2>向项目提问</h2>
       {% if manager %}<a href="/projects/{{ project_id }}/sources">管理来源</a>{% endif %}
     </div>
-    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose) }}
+    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, preview) }}
   </section>
   <section class="wl-panel">
     <h2>最近的目标</h2>

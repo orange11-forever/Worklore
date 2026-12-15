@@ -1,9 +1,10 @@
 {% from "components/forms.html" import account_fields %}
-{% macro query(shell, project_id, version, command_id, agents, files, shares, snapshot, can_propose, brief=none, selected=(), instruction='', coordinator=none) %}
+{% macro query(shell, project_id, version, command_id, agents, files, shares, snapshot, can_propose, preview, brief=none, selected=(), instruction='', coordinator=none) %}
 {% set coordinators = agents|selectattr('coordinator')|list %}
 {% if coordinators %}
 <form method="post" class="wl-form" action="{{ '/goals/' ~ brief.id ~ '/revise' if brief else '/projects/' ~ project_id ~ '/goals/ask' }}">
   {{ account_fields(shell, command_id, version) }}
+  <input type="hidden" name="preview" value="{{ preview }}">
   <div class="wl-field">
     <label for="goal-text">需求或问题</label>
     <textarea id="goal-text" class="wl-input" rows="3" name="text" maxlength="4000" placeholder="例如，导出筛选后的名单会影响哪些文件？">{{ instruction }}</textarea>

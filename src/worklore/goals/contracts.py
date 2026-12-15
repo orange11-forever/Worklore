@@ -10,6 +10,7 @@ class WriteRequest:
     actor: Actor
     command_id: UUID
     expected_version: int
+    preview: str | None = None
 
 
 @dataclass(frozen=True)

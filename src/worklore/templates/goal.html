@@ -26,6 +26,7 @@
     <form class="wl-form" method="post" action="/goals/{{ brief.id }}/confirm">
       {{ account_fields(shell, uuid4(), version) }}
       <input type="hidden" name="draft_id" value="{{ draft.id }}">
+      <input type="hidden" name="preview" value="{{ preview }}">
       <fieldset class="wl-form">
         <legend>允许参与的智能体</legend>
         {% for agent in agents %}
@@ -47,7 +48,7 @@
   {% if manager %}
   <details class="wl-panel" {% if result.questions %}open{% endif %}>
     <summary>补充资料或修改需求</summary>
-    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, brief, selected, instruction, draft.agent_id) }}
+    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, preview, brief, selected, instruction, draft.agent_id) }}
   </details>
   {% endif %}
 </div>

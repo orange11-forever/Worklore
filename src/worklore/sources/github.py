@@ -12,6 +12,10 @@ from .content import Entry, Snapshot, collect_tree, safe_text
 transport = None
 
 
+class SourceDenied(ValueError):
+    """A previously synchronized source can no longer be authorized."""
+
+
 def _get(binding, path, **params):
     key = f"WORKLORE_SOURCE_{binding.org_id.hex.upper()}_{binding.project_id.hex.upper()}_TOKEN"
     token = os.getenv(key)
@@ -22,10 +26,14 @@ def _get(binding, path, **params):
         with httpx2.Client(transport=transport, timeout=20, trust_env=False, follow_redirects=False) as client:
             response = client.get("https://api.github.com/repos/" + binding.github + path,
                                   params=params, headers=headers)
+            if response.status_code in (401, 403, 404) and response.headers.get("x-ratelimit-remaining") != "0":
+                raise SourceDenied("GitHub 来源权限或可见范围已变更")
             if response.status_code == 200:
                 row = response.json()
                 if isinstance(row, dict):
                     return row
+    except SourceDenied:
+        raise
     except (httpx2.HTTPError, ValueError, OSError):
         pass
     raise ValueError("无法读取 GitHub 快照，请检查项目授权、分支和接口限额")
@@ -39,7 +47,7 @@ def _sha(value):
 
 def head(binding):
     if not binding.github or _get(binding, "").get("full_name") != binding.github:
-        raise ValueError("GitHub 仓库身份不匹配")
+        raise SourceDenied("GitHub 仓库身份不匹配")
     row = _get(binding, "/commits/" + quote(binding.ref, safe=""))
     return _sha(row.get("sha")), _sha(row["commit"]["tree"]["sha"])
 

@@ -7,7 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from worklore.identity.accounts import Actor
 from worklore.identity.policy import PolicyDenied, project_scope
-from worklore.identity.session import SESSION_COOKIE, check_org_write, find_session
+from worklore.identity.session import (
+    SESSION_COOKIE,
+    check_org_write,
+    find_session,
+    lock_organization,
+)
 from worklore.sources import sync
 from worklore.ui.context import build_shell
 from worklore.ui.render import render
@@ -23,6 +28,7 @@ class Submission(BaseModel):
     csrf_token: str
     context_version: int
     expected_version: int = Field(ge=1)
+    preview: str = Field(pattern="^[a-f0-9]{64}$")
 
 
 class QueryForm(Submission):
@@ -38,9 +44,14 @@ class ConfirmForm(Submission):
 
 
 def _session(tx, request):
-    session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
-    if not session:
+    token = request.cookies.get(SESSION_COOKIE)
+    initial = find_session(tx, token)
+    if not initial:
         raise HTTPException(401, "请先登录")
+    lock_organization(tx, initial.actor.org_id)
+    session = find_session(tx, token, lock=True)
+    if not session or session.actor != initial.actor:
+        raise HTTPException(409, "会话已变更")
     return session
 
 
@@ -125,7 +136,7 @@ def register_goal_routes(app: FastAPI, templates):
             context = _choices(tx, actor, project_id)
             context.update(shell=shell, project_id=project_id, uuid4=uuid4, manager="owner" in scope["roles"],
                            can_propose=bool({"owner", "technical", "collaborator"} & set(scope["roles"])),
-                           version=scope["version"], replay=False)
+                           version=scope["version"], replay=False, preview=service.preview(tx, actor, project_id))
             template = "goals.html"
             result, refs = None, ()
             if brief_id:
@@ -174,7 +185,7 @@ def register_goal_routes(app: FastAPI, templates):
             actor = check(tx)
             if brief_id:
                 project_id = service.brief_row(tx, actor, brief_id)["project_id"]
-            write = WriteRequest(actor, form.command_id, form.expected_version)
+            write = WriteRequest(actor, form.command_id, form.expected_version, form.preview)
         query = GoalQuery(project_id, mode, form.text.strip(), tuple(form.refs), form.coordinator_id, brief_id)
         response = analysis.run(app.state.transaction, app.state.model, write, query, check_session=check)
         if mode == "ask":
@@ -197,6 +208,6 @@ def register_goal_routes(app: FastAPI, templates):
     def confirm(request: Request, brief_id: UUID, form: Annotated[ConfirmForm, Form()]):
         with app.state.transaction() as tx:
             actor = check_org_write(tx, request, form.csrf_token).actor
-            write = WriteRequest(actor, form.command_id, form.expected_version)
+            write = WriteRequest(actor, form.command_id, form.expected_version, form.preview)
             service.confirm(tx, write, brief_id, form.draft_id, GoalScope(tuple(form.agents), form.model_limit))
         return RedirectResponse(f"/goals/{brief_id}", 303)

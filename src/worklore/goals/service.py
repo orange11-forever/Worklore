@@ -105,6 +105,29 @@ def _stamp(tx, actor, agent, project, refs):
             "model": agent_stamp(tx, agent, project)["alias"]}
 
 
+def preview(tx, actor, project):
+    """Bind the displayed inventory to current grant generations, models and snapshot."""
+    agents = tx.execute(
+        """SELECT r.actor_id,r.grant_id,a.version,c.model_alias FROM project_role_assignments r
+           JOIN actors a ON a.id=r.actor_id JOIN agent_configs c ON c.actor_id=r.actor_id
+           WHERE r.org_id=%s AND r.project_id=%s AND a.enabled
+             AND r.role=ANY(c.capabilities) AND 'project_read'=ANY(c.tools)
+           ORDER BY r.grant_id""", (actor.org_id, project),
+    ).fetchall()
+    snapshot = tx.execute(
+        """SELECT b.id,b.version,b.snapshot_id,b.status FROM source_bindings b
+           JOIN source_readers r ON r.binding_id=b.id
+           WHERE b.org_id=%s AND b.project_id=%s AND r.actor_id=%s""",
+        (actor.org_id, project, actor.id),
+    ).fetchone()
+    return digest([project, authority(tx, actor, project), agents, snapshot])
+
+
+def _require_preview(tx, write, project):
+    if write.preview != preview(tx, write.actor, project):
+        raise HTTPException(409, "资料或模型配置已更新，请刷新并重新确认")
+
+
 def brief_row(tx, actor, brief_id):
     row = tx.execute(
         """SELECT * FROM briefs WHERE id=%s AND org_id=%s AND workflow='project' FOR UPDATE""",
@@ -128,6 +151,7 @@ def begin(tx, write: WriteRequest, query: GoalQuery):
     agent = Actor(query.coordinator_id, actor.org_id, "org_agent", None)
     refs = _selected(tx, actor, query)
     stamp = _stamp(tx, actor, agent, project, refs)
+    _require_preview(tx, write, project)
     command = Command.prepare(actor, write.command_id, "goal." + query.mode, [write.expected_version, query])
     previous = command.receipt(tx)
     if previous:
@@ -140,6 +164,7 @@ def begin(tx, write: WriteRequest, query: GoalQuery):
         brief = brief_row(tx, actor, brief_id)
         if brief["project_id"] != project or query.mode != "propose":
             raise unavailable()
+        proposal(tx, actor, brief)
         version = brief["version"]
     else:
         version = current["version"]
@@ -218,6 +243,7 @@ def confirm(tx: Tx, write: WriteRequest, brief_id: UUID, draft_id: UUID, scope: 
     brief = brief_row(tx, actor, brief_id)
     project = brief["project_id"]
     project_scope(tx, actor.org_id, actor.id, project, "manage_members")
+    _require_preview(tx, write, project)
     command = Command.prepare(actor, write.command_id, "goal.confirm",
                               [brief_id, draft_id, write.expected_version, scope])
     if saved := command.replay(tx):

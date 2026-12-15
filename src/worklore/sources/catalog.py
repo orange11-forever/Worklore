@@ -65,18 +65,33 @@ def configuration(org_id, project_id, alias):
         raise ValueError("请核对来源目录、组织、项目、分支和允许的路径") from None
 
 
+def check_repository(tx: Tx, project_id: UUID, repository: str, *, registering=False):
+    """Lock both namespaces before assigning a remote to either workflow."""
+    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,1))", (str(project_id),))
+    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(lower(%s),2))", (repository,))
+    conflicts = tx.execute(
+        """SELECT project_id,repository,false AS source FROM repository_bindings
+           WHERE project_id=%s OR lower(repository)=lower(%s)
+           UNION ALL SELECT project_id,repository,true FROM source_bindings
+           WHERE project_id=%s OR lower(repository)=lower(%s)""",
+        (project_id, repository, project_id, repository),
+    )
+    for row in conflicts:
+        if row["project_id"] != project_id or (
+            not (registering and row["source"]) and (row["repository"] or "").lower() != repository.lower()
+        ):
+            raise ValueError("仓库与项目的现有绑定不一致")
+
+
 def register(tx: Tx, org_id: UUID, project_id: UUID, alias: str) -> UUID:
     spec = configuration(org_id, project_id, alias)
     lock_organization(tx, org_id)
     if not tx.execute("SELECT 1 FROM projects WHERE id=%s AND org_id=%s", (project_id, org_id)).fetchone():
         raise ValueError("来源项目不可用")
     if spec.github:
-        old = tx.execute(
-            """SELECT * FROM repository_bindings WHERE project_id=%s OR lower(repository)=lower(%s)""",
-            (project_id, spec.github),
-        ).fetchall()
-        if any(r["project_id"] != project_id or r["repository"].lower() != spec.github.lower() for r in old):
-            raise ValueError("现有交付仓库与此来源不匹配")
+        check_repository(tx, project_id, spec.github, registering=True)
+    elif tx.execute("SELECT 1 FROM repository_bindings WHERE project_id=%s", (project_id,)).fetchone():
+        raise ValueError("此项目已有交付仓库，请同时登记对应的 GitHub 身份")
     row = tx.execute("SELECT * FROM source_bindings WHERE project_id=%s FOR UPDATE", (project_id,)).fetchone()
     if row and row["config_digest"] == spec.fingerprint:
         return row["id"]
@@ -94,8 +109,10 @@ def register(tx: Tx, org_id: UUID, project_id: UUID, alias: str) -> UUID:
 
 
 def require_manager(tx, actor):
-    if actor.kind != "human" or active_human(tx, actor.org_id, actor.id)["role"] not in ("owner", "admin"):
+    member = active_human(tx, actor.org_id, actor.id)
+    if actor.kind != "human" or member["role"] not in ("owner", "admin"):
         raise HTTPException(403, "仅组织管理人员可批准来源")
+    return {"membership": str(member["membership_id"]), "version": member["version"], "role": member["role"]}
 
 
 def _change(tx, write, key, action, readers=()):
@@ -107,33 +124,37 @@ def _change(tx, write, key, action, readers=()):
         raise unavailable()
     project = row["project_id"]
     if action in ("approve", "revoke"):
-        require_manager(tx, actor)
+        operator = require_manager(tx, actor)
     else:
         project_scope(tx, actor.org_id, actor.id, project, "manage_agents")
+        operator = authority(tx, actor, project)
+    actors = tx.execute("SELECT * FROM actors WHERE org_id=%s AND id=ANY(%s)", (actor.org_id, list(readers)))
+    selected = {r["id"]: Actor(r["id"], actor.org_id, r["kind"], r["owner_id"]) for r in actors}
+    if len(selected) != len(readers):
+        raise unavailable()
+    stamps = {str(a.id): authority(tx, a, project) for a in selected.values()}
+    proof = {"config": row["config_digest"], "readers": stamps, "operator": operator}
     command = Command.prepare(actor, write.command_id, "source." + action, [key, write.expected_version, readers])
     receipt = command.receipt(tx)
     if receipt:
         expect_version(row["version"], receipt["result_version"])
+        if receipt["authority"] != proof:
+            raise unavailable()
         return row["version"]
     expect_version(row["version"], write.expected_version)
     if (action == "approve") != (row["state"] == "pending"):
         raise HTTPException(409, "请先由组织确认最新来源")
     if action == "enable" and (not readers or len(readers) != len(set(readers))):
         raise HTTPException(422, "请勾选至少一名有效读者")
-    actors = tx.execute("SELECT * FROM actors WHERE org_id=%s AND id=ANY(%s)", (actor.org_id, list(readers)))
-    selected = {r["id"]: Actor(r["id"], actor.org_id, r["kind"], r["owner_id"]) for r in actors}
-    if len(selected) != len(readers):
-        raise unavailable()
-    identities = [(key, actor.org_id, project, a.id, Jsonb(authority(tx, a, project))) for a in selected.values()]
     tx.execute("DELETE FROM source_readers WHERE binding_id=%s", (key,))
-    for params in identities:
+    for reader_id in readers:
         tx.execute("""INSERT INTO source_readers(binding_id,org_id,project_id,actor_id,identity)
-                      VALUES (%s,%s,%s,%s,%s)""", params)
+                      VALUES (%s,%s,%s,%s,%s)""", (key, actor.org_id, project, reader_id, Jsonb(stamps[str(reader_id)])))
     state = {"approve": "approved", "enable": "enabled", "disable": "approved", "revoke": "pending"}[action]
     updated = tx.execute(
         """UPDATE source_bindings SET state=%s,version=version+1,status='empty',snapshot_id=NULL,synced_at=NULL
            WHERE id=%s RETURNING version""", (state, key)).fetchone()["version"]
-    command.record(tx, key, updated, {"config": row["config_digest"], "readers": list(map(str, readers))})
+    command.record(tx, key, updated, proof)
     return updated
 
 

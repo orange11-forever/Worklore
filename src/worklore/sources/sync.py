@@ -62,10 +62,12 @@ def refresh(binding_id: UUID, *, origin: str, issue: int | None, transaction) ->
         start = _binding(tx, binding_id)
     if origin not in start["origins"] or (issue is not None and origin != "github"):
         raise ValueError("请选择已登记的入口，只有 GitHub 接受 Issue 编号")
+    config_ok = False
     try:
         config = configuration(start["org_id"], start["project_id"], start["alias"])
         if config.fingerprint != start["config_digest"]:
             raise ValueError("来源配置已变化，请重新登记并批准")
+        config_ok = True
         if origin == "local":
             sha = local.head(config)
             snap = local.collect(config, sha)
@@ -78,16 +80,31 @@ def refresh(binding_id: UUID, *, origin: str, issue: int | None, transaction) ->
             raise ValueError("读取期间分支已移动，请重新同步")
         with transaction() as tx:
             row = _binding(tx, binding_id)
-            if (row["version"] != start["version"] or row["synced_at"] != start["synced_at"]
-                    or configuration(row["org_id"], row["project_id"], row["alias"]) != config):
+            config_ok = False
+            config_ok = configuration(row["org_id"], row["project_id"], row["alias"]) == config
+            if row["version"] != start["version"] or row["synced_at"] != start["synced_at"] or not config_ok:
                 raise ValueError("来源或授权已改变，请重新同步")
             return _store(tx, row, origin, snap)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException) as exc:
         with transaction() as tx:
-            tx.execute(
-                """UPDATE source_bindings SET status='stale' WHERE id=%s AND version=%s
-                   AND synced_at IS NOT DISTINCT FROM %s""", (binding_id, start["version"], start["synced_at"]),
-            )
+            lock_organization(tx, start["org_id"])
+            if not config_ok:
+                changed = tx.execute(
+                    """UPDATE source_bindings SET state='pending',status='stale',snapshot_id=NULL,
+                              synced_at=NULL,version=version+1
+                       WHERE id=%s AND version=%s AND synced_at IS NOT DISTINCT FROM %s RETURNING id""",
+                    (binding_id, start["version"], start["synced_at"]),
+                ).fetchone()
+                if changed:
+                    tx.execute("DELETE FROM source_readers WHERE binding_id=%s", (binding_id,))
+            else:
+                tx.execute(
+                    """UPDATE source_bindings SET status='stale',
+                              snapshot_id=CASE WHEN %s THEN NULL ELSE snapshot_id END
+                       WHERE id=%s AND version=%s AND synced_at IS NOT DISTINCT FROM %s
+                       AND (snapshot_id IS NULL OR snapshot_id IN (SELECT id FROM source_snapshots WHERE origin=%s))""",
+                    (isinstance(exc, github.SourceDenied), binding_id, start["version"], start["synced_at"], origin),
+                )
         if type(exc) is ValueError:
             raise
         raise ValueError("来源同步失败，保留上次快照") from None

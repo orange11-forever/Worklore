@@ -20,9 +20,13 @@ def configure(s):
     return s
 
 
+def preview(s):
+    return s.get(s.start).text.split('name="preview" value="', 1)[1].split('"', 1)[0]
+
+
 def fields(s, text="导出报名名单", refs=(), **extra):
     return {"text": text, "refs": list(map(str, refs)), "coordinator_id": str(s.agent.id),
-            "command_id": str(uuid4())} | extra
+            "preview": preview(s), "command_id": str(uuid4())} | extra
 
 
 def create(s, **kw):
@@ -34,4 +38,4 @@ def create(s, **kw):
 def approval(s):
     draft = s.one("SELECT * FROM baseline_drafts ORDER BY created_at DESC LIMIT 1")
     return {"draft_id": str(draft["id"]), "expected_version": draft["revision"],
-            "agents": [str(s.agent.id)], "model_limit": 48, "command_id": str(uuid4())}
+            "agents": [str(s.agent.id)], "model_limit": 48, "command_id": str(uuid4()), "preview": preview(s)}

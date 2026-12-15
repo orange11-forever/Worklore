@@ -8,13 +8,15 @@ MAX_FILE = 128 * 1024
 MAX_BYTES = 8 * 1024 * 1024
 MAX_FILES = 500
 PRIVATE = re.compile(
-    r"(?i)(?:^|/)(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.pypirc|\.netrc|"
+    r"(?i)(?:^|/)(?:\.env(?:rc)?(?:\..*)?|\.git|\.ssh|\.aws|\.npmrc|\.pypirc|\.netrc|"
     r"[^/]*(?:credential|secret|password|private[_-]?key)[^/]*|id_(?:rsa|ed25519)|"
     r"[^/]+\.(?:pem|p12|pfx|key|keystore))(?:$|/)"
 )
 SECRET = re.compile(
     r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:api[_-]?key|password|token|secret)['\"]?\s*[:=]\s*\S"
-    r"|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]{12,}|bearer\s+\S{8,}|://[^/\s]+:[^/\s]+@"
+    r"|(?:aws_secret_access_key|aws_access_key_id|access_key|client_secret)['\"]?\s*[:=]\s*\S"
+    r"|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]{12,}|(?:bearer|basic)\s+\S{8,}|://[^/\s]+:[^/\s]+@"
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
 )
 
 
