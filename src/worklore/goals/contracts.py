@@ -37,3 +37,19 @@ class GoalContext:
     agents: tuple[UUID, ...]
     scope_digest: str
     model_limit: int
+
+
+@dataclass(frozen=True)
+class GoalQuery:
+    project_id: UUID
+    mode: str
+    text: str
+    refs: tuple[UUID, ...]
+    coordinator_id: UUID
+    brief_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class GoalScope:
+    agents: tuple[UUID, ...]
+    model_limit: int = 48

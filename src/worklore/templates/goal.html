@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "components/goal.html" import query, analysis %}
+{% from "components/forms.html" import account_fields %}
+{% block title %}目标详情 · Worklore{% endblock %}
+{% block breadcrumbs %}<a href="/projects/{{ project_id }}/goals">项目目标</a> / 详情{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>{{ '待确认目标' if pending else '目标详情' }}</h1>
+    {% if not pending %}<span>已确认 · V{{ brief.baseline_version }}</span>{% endif %}
+    <p class="wl-muted">模型调用 {{ usage.used }} / {{ usage.model_limit }} · 已预留 {{ usage.reserved }} 次</p>
+  </header>
+  <section class="wl-panel">
+    {% if instruction %}<h2>原始需求</h2><p class="wl-copy">{{ instruction }}</p>{% endif %}
+    <h2>目标与验收</h2>
+    {{ analysis(result, facts, impact) }}
+    <h3>本版依据</h3>
+    {% for ref in sources %}<p class="wl-muted wl-copy">{{ {'instruction':'需求原文','share':'项目分享'}.get(ref.kind,ref.resource) }} · {{ ref.revision }} · {{ ref.digest[:12] }}</p>{% endfor %}
+  </section>
+  {% if manager and pending %}
+  <section class="wl-panel">
+    <h2>确认只读范围</h2>
+    {% if result.questions %}
+      <p>请先补充待澄清项，重新分析后再确认。</p>
+    {% else %}
+    <form class="wl-form" method="post" action="/goals/{{ brief.id }}/confirm">
+      {{ account_fields(shell, uuid4(), version) }}
+      <input type="hidden" name="draft_id" value="{{ draft.id }}">
+      <fieldset class="wl-form">
+        <legend>允许参与的智能体</legend>
+        {% for agent in agents %}
+        <label class="wl-check-item">
+          <input type="checkbox" name="agents" value="{{ agent.id }}" {% if agent.id == draft.agent_id %}checked required{% endif %}>
+          <span class="wl-copy">{{ agent.display_name }} · {{ agent.model_alias }}{% if agent.id == draft.agent_id %} · 本次协调{% endif %}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      <label class="wl-field">模型调用总上限
+        <input class="wl-input" type="number" name="model_limit" min="{{ [1,usage.used + usage.reserved]|max }}" max="48" required value="{{ usage.model_limit }}">
+      </label>
+      <p class="wl-muted">只授权读取本版资料。确认后保存当前版本，不派工、不修改文件、不向外部提交。</p>
+      <div><button class="wl-btn wl-btn--primary" type="submit" data-write>确认目标</button></div>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% if manager %}
+  <details class="wl-panel" {% if result.questions %}open{% endif %}>
+    <summary>补充资料或修改需求</summary>
+    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, brief, selected, instruction, draft.agent_id) }}
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

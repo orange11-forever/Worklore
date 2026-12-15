@@ -80,6 +80,11 @@ def test_github_issue_pinned_to_repository(case, tmp_path, monkeypatch):
     s.refresh("github", 7)
     assert {r.kind for r in s.files().values()} == {"file", "issue"}
     assert methods == {"GET"}
+    from tests.goal_case import configure, create
+
+    configure(s)
+    assert create(s, text="", refs=[s.files()["team/report#7"].id]).startswith("/goals/")
+    assert s.calls[-1].inputs["fragments"][0]["text"] == "导出"
     issue["repository_url"] = "https://api.github.com/repos/other/report"
     with pytest.raises(ValueError):
         s.refresh("github", 7)

@@ -1,0 +1,87 @@
+{% from "components/forms.html" import account_fields %}
+{% macro query(shell, project_id, version, command_id, agents, files, shares, snapshot, can_propose, brief=none, selected=(), instruction='', coordinator=none) %}
+{% set coordinators = agents|selectattr('coordinator')|list %}
+{% if coordinators %}
+<form method="post" class="wl-form" action="{{ '/goals/' ~ brief.id ~ '/revise' if brief else '/projects/' ~ project_id ~ '/goals/ask' }}">
+  {{ account_fields(shell, command_id, version) }}
+  <div class="wl-field">
+    <label for="goal-text">需求或问题</label>
+    <textarea id="goal-text" class="wl-input" rows="3" name="text" maxlength="4000" placeholder="例如，导出筛选后的名单会影响哪些文件？">{{ instruction }}</textarea>
+    <p class="wl-muted">请勿输入密钥或私人备注。勾选 Issue 时可留空。</p>
+  </div>
+  <div class="wl-field">
+    <label for="goal-agent">协调智能体与模型别名</label>
+    <select id="goal-agent" class="wl-select" name="coordinator_id">
+      {% for a in coordinators %}
+      <option value="{{ a.id }}" {% if a.id == coordinator %}selected{% endif %}>{{ a.display_name }} · {{ a.model_alias }}{% if files and not a.can_read %} · 无仓库权限{% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% if shares %}
+  <fieldset class="wl-form">
+    <legend>已分享给项目的资料</legend>
+    {% for share in shares %}
+    <label class="wl-check-item">
+      <input type="checkbox" value="{{ share.id }}" name="refs" {% if share.id in selected %}checked{% endif %}>
+      <span class="wl-copy">{{ share.display_name }} · {{ share.fields.values() | join(' · ') }}</span>
+    </label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+  {% if snapshot %}
+    <p class="wl-copy">{{ snapshot.alias }} · {{ snapshot.origin }} · {{ snapshot.commit_sha[:12] }} · 同步于 {{ snapshot.synced_at.strftime('%Y-%m-%d %H:%M %Z') }}</p>
+    {% if snapshot.status == 'stale' %}<p class="wl-error">上次同步失败，请重新同步后再选用仓库资料。</p>{% endif %}
+    {% if snapshot.omitted %}<p class="wl-muted">未收录 · {{ snapshot.omitted|join('、') }}</p>{% endif %}
+  {% endif %}
+  {% if files %}
+  <details {% if files|length <= 8 %}open{% endif %}>
+    <summary>选择仓库资料 · {{ files|length }} 项可用</summary>
+    <div class="wl-form">
+      {% for ref in files %}
+      <label class="wl-check-item">
+        <input type="checkbox" name="refs" value="{{ ref.id }}" {% if ref.id in selected %}checked{% endif %}>
+        <span class="wl-copy">{{ ref.resource }}{% if ref.kind == 'issue' %} · {{ ref.revision }}{% endif %}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </details>
+  {% elif not shares %}
+    <p class="wl-muted">暂无可选材料。可以先写需求，或请项目负责人检查来源和读取权限。</p>
+  {% endif %}
+  <p class="wl-muted">发送范围仅含本次填写的文字、勾选资料的索引和模型从中选取的片段。问答只对你显示，目标会保存到本项目。</p>
+  <div class="wl-actions">
+  {% if brief %}
+    <button class="wl-btn wl-btn--primary" type="submit" data-write>重新分析</button>
+  {% else %}
+    <button class="wl-btn wl-btn--secondary" type="submit" data-write>问项目</button>
+    {% if can_propose %}<button type="submit" class="wl-btn wl-btn--primary" formaction="/projects/{{ project_id }}/goals" data-write>分析目标</button>{% endif %}
+  {% endif %}
+  </div>
+</form>
+{% else %}
+<p>当前没有可用的协调智能体。请在组织和项目中启用协调能力，并授予「读取项目资料」。</p>
+{% endif %}
+{% endmacro %}
+
+{% macro analysis(result, facts, impact) %}
+<p class="wl-copy">{{ result.goal }}</p>
+{% for heading, rows in [('依据与结论', facts), ('影响范围', impact)] %}
+{% if rows %}
+<h3>{{ heading }}</h3>
+{% for item in rows %}
+<p class="wl-copy">{{ item.text }}</p>
+<details>
+  <summary class="wl-copy">{{ '项目分享' if item.ref.kind == 'share' else item.ref.resource }} · 第 {{ item.first }}–{{ item.last }} 行</summary>
+  <p class="wl-muted wl-copy">版本 {{ item.ref.revision }} · {{ item.ref.captured_at.strftime('%Y-%m-%d %H:%M %Z') }}</p>
+  <p class="wl-copy">{{ item.quote }}</p>
+</details>
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% for heading, rows in [('待验证的假设',result.hypotheses),('待澄清',result.questions),('缺少的资料',result.missing),('建议验收项',result.checks)] %}
+{% if rows %}
+<h3>{{ heading }}</h3>
+<ol>{% for row in rows %}<li class="wl-copy">{{ row }}</li>{% endfor %}</ol>
+{% endif %}
+{% endfor %}
+{% endmacro %}

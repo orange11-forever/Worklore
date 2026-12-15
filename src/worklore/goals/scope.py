@@ -118,10 +118,17 @@ def load_goal(tx: Tx, actor: Actor, baseline_id: UUID) -> GoalContext:
     agents = tuple(UUID(key) for key in row["policy"]["agents"])
     if actor.kind != "human" and actor.id not in agents:
         raise unavailable()
+    from .service import evidence_stamp
+    resolved = resolve_refs(tx, actor, project, refs)
+    if row["policy"]["refs"] != list(map(str, refs)):
+        raise unavailable()
+    confirmer = Actor(row["confirmed_by"], actor.org_id, "human", None)
+    if evidence_stamp(tx, confirmer, project, resolved) != row["policy"]["confirmed_by"]:
+        raise unavailable()
     for agent_id in agents:
         agent = Actor(agent_id, actor.org_id, "org_agent", None)
-        if authority(tx, agent, project) != row["policy"]["agents"][str(agent_id)]:
+        if evidence_stamp(tx, agent, project, resolved) != row["policy"]["agents"][str(agent_id)]:
             raise unavailable()
     return GoalContext(row["brief_id"], baseline_id, row["version"], actor.org_id, project,
-                       row["goal"], tuple(row["checks"]), resolve_refs(tx, actor, project, refs),
+                       row["goal"], tuple(row["checks"]), resolved,
                        agents, row["scope_digest"], row["model_limit"])

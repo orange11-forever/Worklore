@@ -19,6 +19,7 @@ from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.delivery.routes import register_reviews, review_inbox
+from worklore.goals.routes import register_goal_routes
 from worklore.identity.admin import apply_admin_command, can_set_limit
 from worklore.identity.policy import PolicyDenied
 from worklore.identity.profile import (
@@ -181,6 +182,7 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
 
     register_agent_routes(app, templates)
     register_source_routes(app, templates)
+    register_goal_routes(app, templates)
     register_workflow(app, templates)
     register_verification(app, templates)
     register_reviews(app, templates)
