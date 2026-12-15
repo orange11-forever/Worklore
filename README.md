@@ -26,6 +26,14 @@
 
 **当前开发阶段 M6 · 项目理解与目标确认。** 从项目概览打开「项目目标」，选择已分享的资料、指定提交中的文件或同仓库 Issue。可以提问并核对引用，也可以整理需求，交负责人确认目标和验收项。新路径到确认即止，不会改写仓库或派发开发任务。详见 [M6 接入与试用指南](docs/pilot/m6-project-context.md)。
 
+<details>
+<summary>查看 M6 的项目问答与目标确认演练</summary>
+
+测试团队用本地 Git 副本和模拟模型演练名单导出。选择材料后，可在[目标确认页](docs/images/m6-goal-review.png)展开代码引用，或查看[手机端的确认结果](docs/images/m6-goal-mobile.png)。
+
+<img src="docs/images/m6-project-question.png" alt="在项目中选择协调智能体、报名资料和两个仓库文件，分别使用问项目和分析目标" width="100%">
+</details>
+
 已发布的 [v0.1.0](https://github.com/orange11-forever/Worklore/releases/tag/v0.1.0) 用 WL-128 验证了独立测试、返工和审批交付。试点由一人审核、两个测试账号代办，未验证两位真人独立操作。可查看[离线演练](docs/pilot/rehearsal.md)和[试点手册](docs/pilot/live.md)。
 
 <picture>
