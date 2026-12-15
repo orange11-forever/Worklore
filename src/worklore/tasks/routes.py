@@ -37,19 +37,19 @@ def inbox(tx, actor):
            SELECT '待决策' category,b.title,'确认基线' AS label,
                   '/projects/' || b.project_id || '#brief-' || b.id AS url
            FROM mine JOIN briefs b USING (project_id) JOIN baseline_drafts d ON d.brief_id=b.id
-           WHERE mine.owner AND d.revision=b.version
+           WHERE b.workflow='wl128' AND mine.owner AND d.revision=b.version
            UNION ALL
            SELECT '指派给我',b.title,t.kind,'/tasks/' || t.id
            FROM mine JOIN briefs b USING (project_id) JOIN tasks t ON t.brief_id=b.id
-           WHERE mine.responsible AND t.responsible_id=%s AND t.baseline_id IS NOT NULL
+           WHERE b.workflow='wl128' AND mine.responsible AND t.responsible_id=%s AND t.baseline_id IS NOT NULL
              AND t.state NOT IN ('done','cancelled','reassign')
            UNION ALL
            SELECT '待决策',b.title,'重新指派','/tasks/' || t.id FROM mine JOIN briefs b USING(project_id)
-           JOIN tasks t ON t.brief_id=b.id WHERE mine.owner AND t.state='reassign'
+           JOIN tasks t ON t.brief_id=b.id WHERE b.workflow='wl128' AND mine.owner AND t.state='reassign'
            UNION ALL
            SELECT '订阅更新',b.title,'基线 V' || b.baseline_version,'/projects/' || b.project_id || '#brief-' || b.id
            FROM mine JOIN briefs b USING (project_id) JOIN brief_subscriptions s
-           ON s.brief_id=b.id AND s.membership_id=mine.membership_id WHERE b.baseline_version>0""",
+           ON s.brief_id=b.id AND s.membership_id=mine.membership_id WHERE b.workflow='wl128' AND b.baseline_version>0""",
         (actor.id, actor.org_id, actor.id),
     ).fetchall()
     for entry in items:
@@ -63,7 +63,7 @@ def project_work(tx, actor, project):
     briefs = tx.execute(
         """SELECT b.*,s.membership_id IS NOT NULL AS subscribed FROM briefs b
            LEFT JOIN brief_subscriptions s ON s.brief_id=b.id AND s.membership_id=%s
-           WHERE b.project_id=%s ORDER BY b.created_at DESC""", (project["membership_id"], project_id),
+           WHERE b.workflow='wl128' AND b.project_id=%s ORDER BY b.created_at DESC""", (project["membership_id"], project_id),
     ).fetchall()
     for brief in briefs:
         brief["pending"] = tx.execute(
@@ -109,7 +109,7 @@ def task_scope(tx, actor, task_id, *, write=False):
                   v.version AS baseline_version,v.goal,v.checks
            FROM tasks t JOIN actors a ON a.id=t.executor_id JOIN actors h ON h.id=t.responsible_id
            JOIN briefs b ON b.id=t.brief_id JOIN baselines v ON v.id=t.baseline_id
-           WHERE t.id=%s AND t.org_id=%s""" + (" FOR UPDATE OF t" if write else ""),
+           WHERE b.workflow='wl128' AND t.id=%s AND t.org_id=%s""" + (" FOR UPDATE OF t" if write else ""),
         (task_id, actor.org_id),
     ).fetchone()
     if not row:
@@ -234,6 +234,10 @@ def register_workflow(app: FastAPI, templates: Jinja2Templates):
         with app.state.transaction() as tx:
             actor = check_org_write(tx, request, csrf_token).actor
             task = locked(tx, task_id, actor.org_id)
+            if task["brief_id"] and not tx.execute(
+                "SELECT 1 FROM briefs WHERE id=%s AND workflow='wl128'", (task["brief_id"],)
+            ).fetchone():
+                raise HTTPException(404, "任务不可用")
             if task["kind"] == "personal" and actor.id != task["responsible_id"]:
                 raise HTTPException(404, "任务不可用")
             scope = require_capability(tx, actor, task["project_id"], "view")

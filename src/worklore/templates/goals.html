@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "components/goal.html" import query, analysis %}
+{% block title %}项目目标 · Worklore{% endblock %}
+{% block breadcrumbs %}<a href="/projects/{{ project_id }}">项目概览</a> / 项目目标{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>项目目标</h1>
+    <p class="wl-muted">先查清已有依据，再决定要做什么。当前阶段不会改动仓库或创建开发任务。</p>
+  </header>
+  {% if result or replay %}
+  <section class="wl-panel">
+    <h2>本次回答</h2>
+    {% if replay %}<p>这次问答已经完成。为保护资料，未保存答案正文，也没有重复调用模型。</p>
+    {% else %}{{ analysis(result, facts, impact) }}{% endif %}
+  </section>
+  {% endif %}
+  <section class="wl-panel">
+    <div class="wl-panel__head">
+      <h2>向项目提问</h2>
+      {% if manager %}<a href="/projects/{{ project_id }}/sources">管理来源</a>{% endif %}
+    </div>
+    {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, preview) }}
+  </section>
+  <section class="wl-panel">
+    <h2>最近的目标</h2>
+    {% for item in goals %}
+      <p class="wl-copy"><a href="/goals/{{ item.id }}">{{ item.title }}</a> · {{ '待确认' if item.pending else '已确认' }}</p>
+    {% else %}<p class="wl-muted">暂无可查看的目标。分析完成后可在这里找回草案。</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

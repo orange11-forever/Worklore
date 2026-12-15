@@ -29,10 +29,20 @@
     <div class="wl-actions">
       <a class="wl-btn wl-btn--primary" href="/projects/{{ project.id }}/members">分配成员角色</a>
       <a class="wl-btn wl-btn--secondary" href="/projects/{{ project.id }}/agents">配置项目智能体</a>
+      <a class="wl-btn wl-btn--secondary" href="/projects/{{ project.id }}/sources">项目来源</a>
     </div>
     {% endif %}
   </section>
 
+  {% if not project.frozen %}
+  <section class="wl-panel">
+    <div class="wl-panel__head">
+      <h2>项目分析</h2>
+      <a class="wl-btn wl-btn--primary" href="/projects/{{ project.id }}/goals">项目目标</a>
+    </div>
+    <p class="wl-muted">选择项目资料，向协调智能体提问，或把需求整理成可确认的目标。</p>
+  </section>
+  {% endif %}
   {% include "briefs.html" %}
   {% if can_manage %}
   <section class="wl-panel" aria-labelledby="project-settings-title">

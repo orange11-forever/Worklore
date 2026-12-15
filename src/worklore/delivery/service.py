@@ -8,6 +8,7 @@ from worklore.db import transaction as db_transaction
 from worklore.delivery import approval
 from worklore.delivery.port import RepositoryPort, assert_target
 from worklore.identity.session import lock_organization
+from worklore.sources.catalog import check_repository
 from worklore.verification.repository import commit, git, read_tree
 from worklore.verification.runner import sample_files
 
@@ -37,6 +38,7 @@ def import_base(repository: RepositoryPort, *, transaction=db_transaction, rewor
     org, project = repository.org_id, repository.project_id
     with transaction() as tx:
         _project(tx, org, project)
+        check_repository(tx, project, repository.repository)
         previous = tx.execute("SELECT * FROM repository_bindings WHERE project_id=%s", (project,)).fetchone()
         if previous and previous["repository"] != repository.repository:
             raise ValueError("此项目已绑定其他仓库")
@@ -54,7 +56,7 @@ def import_base(repository: RepositoryPort, *, transaction=db_transaction, rewor
     with transaction() as tx:
         lock_organization(tx, org)
         _project(tx, org, project)
-        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,1))", (str(project),))
+        check_repository(tx, project, repository.repository)
         tx.execute("""INSERT INTO repository_bindings(project_id,org_id,repository)
                       VALUES (%s,%s,%s) ON CONFLICT DO NOTHING""", (project, org, repository.repository))
         if not tx.execute("SELECT 1 FROM repository_bindings WHERE project_id=%s AND org_id=%s AND repository=%s",

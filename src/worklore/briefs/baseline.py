@@ -47,7 +47,8 @@ class Baseline(BaselineDraft):
 
 def brief_scope(tx: Tx, actor: Actor, brief_id: UUID, capability="manage_members"):
     lock_organization(tx, actor.org_id)
-    row = tx.execute("SELECT * FROM briefs WHERE id=%s AND org_id=%s FOR UPDATE", (brief_id, actor.org_id)).fetchone()
+    row = tx.execute("SELECT * FROM briefs WHERE id=%s AND org_id=%s AND workflow='wl128' FOR UPDATE",
+                     (brief_id, actor.org_id)).fetchone()
     if not row:
         raise HTTPException(404, "需求不可用")
     project = require_capability(tx, actor, row["project_id"], capability)

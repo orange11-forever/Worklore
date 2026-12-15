@@ -133,7 +133,10 @@ def _collect(project_id, scenario_id, dsn):
     try:
         with transaction(dsn) as tx:
             tx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            base = tx.execute("SELECT * FROM baselines WHERE id=%s", (scenario_id,)).fetchone()
+            base = tx.execute(
+                """SELECT v.* FROM baselines v JOIN briefs b ON b.id=v.brief_id
+                   WHERE v.id=%s AND b.workflow='wl128'""", (scenario_id,),
+            ).fetchone()
             if not base or (project_id is not None and project_id != base["project_id"]):
                 raise ValueError
             return capture(tx, base, _observe(scenario_id))

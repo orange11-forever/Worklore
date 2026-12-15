@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "components/forms.html" import account_fields %}
+{% set labels = {"pending":"待组织批准","approved":"待项目启用","empty":"待同步","ready":"可用","partial":"部分收录","stale":"上次同步失败"} %}
+{% set dest = '/projects/' ~ project_id ~ '/sources' if project_id else '/org/sources' %}
+{% block title %}项目来源 · Worklore{% endblock %}
+{% block breadcrumbs %}{{ shell.org.name }} / 项目来源{% endblock %}
+{% block main %}
+<div class="wl-page">
+  <header class="wl-page__head">
+    <h1>{{ '项目来源' if project_id else '组织来源审批' }}</h1>
+    <p class="wl-muted">只读取指定分支的已提交内容。批准来源后，项目负责人还需指定读者。</p>
+  </header>
+  {% if project_id and 'org.agents' in shell.entries %}
+  <div><a href="/org/sources">打开组织来源审批</a></div>
+  {% endif %}
+  {% for b in bindings %}
+  <section class="wl-panel">
+    <div class="wl-panel__head">
+      <h2>{{ b.alias }}</h2>
+      <span>{{ labels[b.status if b.state == 'enabled' else b.state] }}</span>
+    </div>
+    <p class="wl-copy">{{ b.repository or '本地 Git' }} · {{ b.branch }} · {{ b.origins | join(' / ') }}</p>
+    <p class="wl-copy">项目 {{ b.project_id }}<br>允许路径 {{ b.paths | join('、') }}</p>
+    <p class="wl-muted wl-copy">登记指纹 {{ b.config_digest }}</p>
+    {% if project_id and b.state == 'enabled' %}
+      <p class="wl-copy">同步编号 {{ b.id }}</p>
+      {% if b.snapshot_id %}
+        <p class="wl-copy">最近成功同步 {{ b.synced_at.strftime('%Y-%m-%d %H:%M %Z') }} · {{ b.origin }} · {{ b.commit_sha[:12] }}</p>
+        {% if b.omitted %}<p class="wl-muted">未收录 · {{ b.omitted|join('、') }}</p>{% endif %}
+      {% else %}<p class="wl-muted">请在运行端使用此编号同步。调整读者后需要重新同步。</p>{% endif %}
+    {% endif %}
+    {% if not project_id or b.state != 'pending' %}
+    <form action="{{ dest }}" method="post" class="wl-form">
+      {{ account_fields(shell, uuid4(), b.version) }}
+      <input type="hidden" name="binding_id" value="{{ b.id }}">
+      {% if project_id %}
+      <fieldset class="wl-form">
+        <legend>选择可读取项目资料的成员和智能体</legend>
+        {% for r in readers %}
+        <label class="wl-check-item">
+          <input type="checkbox" name="readers" value="{{ r.id }}" {% if r.selected %}checked{% endif %}>
+          <span>{{ r.display_name }} · {{ '成员' if r.kind == 'human' else '智能体' }} · {{ r.id|string|truncate(10,True,'…') }}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      <p class="wl-muted">项目问答需要同时选中提问者和负责分析的协调智能体。</p>
+      <div class="wl-actions">
+        <button class="wl-btn wl-btn--primary" name="action" value="enable" data-write>启用所选读者</button>
+        {% if b.state == 'enabled' %}<button class="wl-btn wl-btn--secondary" name="action" value="disable" data-write>停用来源</button>{% endif %}
+      </div>
+      {% elif b.state == 'pending' %}
+      <div><button class="wl-btn wl-btn--primary" name="action" value="approve" data-write>批准来源</button></div>
+      {% else %}
+      <div><button class="wl-btn wl-btn--secondary" name="action" value="revoke" data-write>撤回批准</button></div>
+      {% endif %}
+    </form>
+    {% endif %}
+  </section>
+  {% else %}
+  <section class="wl-panel">
+    <h2>尚未登记仓库</h2>
+    <p>可以先用项目内的分享资料。使用代码时，由运行端通过 <code>worklore source-register</code> 登记仓库。</p>
+    {% if project_id %}<p class="wl-copy">组织 {{ shell.org.id }}<br>项目 {{ project_id }}</p>{% endif %}
+  </section>
+  {% endfor %}
+  {% if project_id %}<div><a href="/projects/{{ project_id }}">返回项目</a></div>{% endif %}
+</div>
+{% endblock %}
