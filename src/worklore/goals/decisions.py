@@ -106,7 +106,7 @@ def for_goal(tx: Tx, actor: Actor, baseline_id: UUID) -> list[dict]:
 def inbox(tx: Tx, actor: Actor) -> list[dict]:
     lock_organization(tx, actor.org_id)
     pending = tx.execute(
-        """SELECT DISTINCT b.id,b.title,q.baseline_id FROM goal_decisions d
+        """SELECT DISTINCT b.id,left(v.goal,120) AS title,q.baseline_id FROM goal_decisions d
            JOIN goal_questions q ON d.question_id=q.id JOIN baselines v ON v.id=q.baseline_id
            JOIN briefs b ON b.id=v.brief_id AND b.baseline_version=v.version
            WHERE d.actor_id=%s AND b.org_id=%s AND q.status='needs_human' AND d.choice IS NULL

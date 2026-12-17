@@ -2163,11 +2163,42 @@ textarea {
   border-inline-start: 3px solid var(--line-strong);
   padding: var(--space-3) var(--space-4);
 }
+.wl-goal-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.wl-goal-step details > p, .wl-goal-note > p { margin-top: var(--space-2); }
+.wl-goal-note summary,
+.wl-goal-result summary { cursor: pointer; font-weight: 500; }
+.wl-goal-note summary { color: var(--fg-muted); font-size: var(--text-sm); }
+.wl-goal-note, .wl-goal-note p { overflow-wrap: anywhere; }
+.wl-goal-result summary { color: var(--fg); }
+.wl-panel[id^="question-"], #ask-progress, #goal-history { scroll-margin-top: 72px; }
+.wl-panel[id^="question-"] fieldset { min-inline-size: 0; border: none; padding: 0; }
+.wl-panel[id^="question-"]:target { border-color: var(--accent); }
 .wl-goal-action:not([open]) { display: inline-block; margin-right: var(--space-4); }
 .wl-goal-action summary { color: var(--accent); font-size: var(--text-sm); cursor: pointer; }
 .wl-goal-action form { padding-block: var(--space-3); }
 .wl-goal-action .wl-select { max-width: 100%; }
-#goal-history li { padding-bottom: var(--space-3); overflow-wrap: anywhere; }
+#goal-history ol { padding-left: var(--space-4); list-style: none; }
+#goal-history li {
+  position: relative;
+  padding: 0 0 var(--space-4) var(--space-4);
+  border-inline-start: 1px solid var(--line-strong);
+  overflow-wrap: anywhere;
+}
+#goal-history li::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 #goal-history li:target { background: var(--bg-selected); scroll-margin-top: 88px; }
 #goal-history li::marker { color: var(--fg-muted); }
 

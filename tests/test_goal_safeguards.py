@@ -219,3 +219,23 @@ def test_approved_project_stays_manageable_when_coordinator_disabled(case):
     with s.tx() as tx:
         tx.execute("UPDATE project_shares SET source_version=source_version+1")
     assert s.get(s.goal_path).status_code == 404
+
+
+def test_pending_inaccessible_revision_does_not_hide_current_plan(case):
+    from tests.goal_case import fields
+    from worklore.tasks.control import invalidate_access
+
+    s = planned(case)
+    ask(s, target=None)
+    original = s.answers["goal_analyze"]
+    s.answers["goal_analyze"] = lambda c: original(c) | {"goal": "STALE-DRAFT-TITLE"}
+    assert s.post(s.goal_path + "/revise", version=s.plan_write.expected_version,
+                  **fields(s, text="STALE-DRAFT-INSTRUCTION")).status_code == 303
+    with s.tx() as tx:
+        tx.execute("UPDATE actors SET enabled=false WHERE id=%s", (s.agent.id,))
+        invalidate_access(tx, s.org)
+    page = s.get(s.goal_path)
+    assert page.status_code == 200 and "管理任务" in page.text
+    assert "STALE-DRAFT" not in page.text and "STALE-DRAFT" not in s.get(s.start).text
+    assert "STALE-DRAFT" not in s.get("/inbox").text
+    assert "确认目标</button>" not in page.text

@@ -125,10 +125,10 @@ def _history(tx, actor, project_id):
     ).fetchall()
     for row in rows:
         try:
-            draft, _ = service.proposal(tx, actor, row)
+            draft, _ = service.visible_proposal(tx, actor, row)
         except HTTPException:
             continue
-        yield {"id": row["id"], "title": row["title"], "pending": draft["revision"] == row["version"]}
+        yield {"id": row["id"], "title": draft["goal"][:120], "pending": draft["revision"] == row["version"]}
 
 
 def _excerpts(tx, actor, results, refs):
@@ -165,7 +165,9 @@ def register_goal_routes(app: FastAPI, templates):
             result, refs = None, ()
             if brief_id:
                 template = "goal.html"
-                draft, refs = service.proposal(tx, actor, brief)
+                draft, refs = service.visible_proposal(tx, actor, brief)
+                brief = brief | {"title": draft["goal"][:120]}
+                context["revision_hidden"] = draft["revision"] + 1 < brief["version"]
                 result = draft["result"]
                 selected = {UUID(r.resource) if r.kind == "share" else r.id for r in refs}
                 instruction = tx.execute(

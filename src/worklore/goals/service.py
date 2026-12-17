@@ -219,7 +219,21 @@ def save_proposal(tx, row, query, result, log_id):
     tx.execute("UPDATE briefs SET title=%s,version=version+1 WHERE id=%s", (result.goal[:120], row["brief_id"]))
 
 
-def proposal(tx, viewer, brief, draft_id=None):
+def visible_proposal(tx, viewer, brief):
+    """A stale pending revision must not hide the independently authorized current plan."""
+    try:
+        return proposal(tx, viewer, brief)
+    except HTTPException:
+        current = tx.execute(
+            "SELECT draft_id FROM baselines WHERE brief_id=%s AND version=%s AND org_id=%s",
+            (brief["id"], brief["baseline_version"], viewer.org_id),
+        ).fetchone()
+        if not current:
+            raise
+        return proposal(tx, viewer, brief, current["draft_id"], confirmed_view=True)
+
+
+def proposal(tx, viewer, brief, draft_id=None, *, confirmed_view=False):
     row = tx.execute(
         """SELECT d.*,p.result,q.authority,q.agent_id,q.actor_id FROM baseline_drafts d
            JOIN goal_proposals p ON p.draft_id=d.id JOIN goal_requests q ON q.id=p.request_id
@@ -239,7 +253,7 @@ def proposal(tx, viewer, brief, draft_id=None):
         "SELECT id FROM baselines WHERE brief_id=%s AND version=%s AND draft_id=%s",
         (brief["id"], brief["baseline_version"], row["id"]),
     ).fetchone()
-    if accepted and draft_id is None:
+    if accepted and (confirmed_view or draft_id is None):
         load_goal(tx, viewer, accepted["id"], strict_agents=False)
     elif _stamp(tx, author, agent, project, refs) != row["authority"]:
         raise unavailable()

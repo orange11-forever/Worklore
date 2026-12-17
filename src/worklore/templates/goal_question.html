@@ -4,6 +4,8 @@
   <h2>验收项 {{ item.check_id }} · {{ {'peer':'同伴求证中','resolved':'已有答复','needs_human':'请澄清依据','change_scope':'范围变更待确认'}[item.status] }}</h2>
   <p class="wl-copy">{{ item.gap.question }}</p>
   <p class="wl-copy">影响 · {{ item.gap.impact }}</p>
+  <details class="wl-goal-note">
+  <summary>已查资料与同伴答复（{{ item.replies|length }} 轮）</summary>
   {% for source in item.sources %}
   <p class="wl-muted wl-copy">已查 · {{ {'instruction':'需求原文','share':'项目分享'}.get(source.kind,source.resource) }} · {{ source.revision }} · {{ source.digest[:12] }}</p>
   {% endfor %}
@@ -15,6 +17,7 @@
   {% for span in reply.spans %}<p class="wl-muted">来源 {{ span.id }} · 第 {{ span.first }}–{{ span.last }} 行</p>{% endfor %}
   {% for issue in reply.unresolved %}<p class="wl-copy">仍待核实 · {{ issue }}</p>{% endfor %}
   {% endfor %}
+  </details>
   {% if item.choice %}<p class="wl-copy">决定理由 · {{ item.reason }}</p>{% endif %}
   {% if item.status == 'change_scope' %}
     <p>任务继续等待。请在下方「补充资料或修改需求」中更新目标并重新确认。</p>
