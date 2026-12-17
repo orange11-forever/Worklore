@@ -99,7 +99,7 @@ def resolve_refs(tx: Tx, actor: Actor, project_id: UUID, ids: tuple[UUID, ...]) 
     return tuple(index[key] for key in ids)
 
 
-def load_goal(tx: Tx, actor: Actor, baseline_id: UUID) -> GoalContext:
+def load_goal(tx: Tx, actor: Actor, baseline_id: UUID, *, strict_agents: bool = True) -> GoalContext:
     lock_organization(tx, actor.org_id)
     row = tx.execute(
         """SELECT v.*,s.policy,s.scope_digest,s.model_limit FROM baselines v
@@ -125,10 +125,17 @@ def load_goal(tx: Tx, actor: Actor, baseline_id: UUID) -> GoalContext:
     confirmer = Actor(row["confirmed_by"], actor.org_id, "human", None)
     if evidence_stamp(tx, confirmer, project, resolved) != row["policy"]["confirmed_by"]:
         raise unavailable()
+    active = []
     for agent_id in agents:
         agent = Actor(agent_id, actor.org_id, "org_agent", None)
-        if evidence_stamp(tx, agent, project, resolved) != row["policy"]["agents"][str(agent_id)]:
-            raise unavailable()
+        try:
+            if evidence_stamp(tx, agent, project, resolved) != row["policy"]["agents"][str(agent_id)]:
+                raise unavailable()
+        except HTTPException:
+            if strict_agents or agent_id == actor.id:
+                raise
+        else:
+            active.append(agent_id)
     return GoalContext(row["brief_id"], baseline_id, row["version"], actor.org_id, project,
                        row["goal"], tuple(row["checks"]), resolved,
-                       agents, row["scope_digest"], row["model_limit"])
+                       tuple(active), row["scope_digest"], row["model_limit"])

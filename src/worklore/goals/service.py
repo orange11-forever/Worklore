@@ -293,6 +293,11 @@ def confirm(tx: Tx, write: WriteRequest, brief_id: UUID, draft_id: UUID, scope: 
            SELECT %s,%s,%s,n,id FROM unnest(%s::uuid[]) WITH ORDINALITY AS src(id,n)""",
         (key, project, actor.org_id, draft["source_ids"]),
     )
+    if version > 1:
+        from .dispatch import close_baseline
+        previous = tx.execute("SELECT id FROM baselines WHERE brief_id=%s AND version=%s",
+                              (brief_id, version-1)).fetchone()
+        close_baseline(tx, previous["id"])
     tx.execute("UPDATE briefs SET baseline_version=%s,version=version+1 WHERE id=%s", (version, brief_id))
     tx.execute("INSERT INTO brief_events(brief_id,actor_id,baseline_id,event) VALUES (%s,%s,%s,%s)",
                (brief_id, actor.id, key, "superseded" if version > 1 else "confirmed"))

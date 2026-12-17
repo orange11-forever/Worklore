@@ -10,6 +10,7 @@
     {% if not pending %}<span>已确认 · V{{ brief.baseline_version }}</span>{% endif %}
     <p class="wl-muted">模型调用 {{ usage.used }} / {{ usage.model_limit }} · 已预留 {{ usage.reserved }} 次</p>
   </header>
+  {% include "goal_plan.html" %}
   <section class="wl-panel">
     {% if instruction %}<h2>原始需求</h2><p class="wl-copy">{{ instruction }}</p>{% endif %}
     <h2>目标与验收</h2>

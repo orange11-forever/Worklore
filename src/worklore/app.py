@@ -19,6 +19,7 @@ from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.delivery.routes import register_reviews, review_inbox
+from worklore.goals.decisions import inbox as goal_inbox
 from worklore.goals.routes import register_goal_routes
 from worklore.identity.admin import apply_admin_command, can_set_limit
 from worklore.identity.policy import PolicyDenied
@@ -37,6 +38,7 @@ from worklore.identity.session import (
     close_session,
     find_account_session,
     find_session,
+    lock_organization,
     matches_csrf,
     open_session,
 )
@@ -139,13 +141,18 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
     @app.get("/inbox")
     def inbox_page(request: Request):
         with app.state.transaction() as tx:
+            current = find_session(tx, request.cookies.get(SESSION_COOKIE))
+            if not current:
+                return RedirectResponse("/", 303)
+            lock_organization(tx, current.actor.org_id)
             session = find_session(tx, request.cookies.get(SESSION_COOKIE), lock=True)
-            if session is None:
+            if session is None or session.actor != current.actor:
                 return RedirectResponse("/", 303)
             shell = build_shell(tx, request, session, current="inbox")
             items = inbox(tx, session.actor)
             items += verification_inbox(tx, session.actor)
             items += review_inbox(tx, session.actor)
+            items += goal_inbox(tx, session.actor)
         return render(request, templates, "inbox.html", {"shell": shell, "items": items})
 
     # Register /projects/new before the dynamic UUID route.

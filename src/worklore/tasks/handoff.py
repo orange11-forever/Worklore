@@ -14,7 +14,7 @@ from worklore.tasks.graph import ROLES, TOOLS, candidates, current_baseline
 
 RUN_LIMIT = timedelta(minutes=10)
 LEASE_TTL = timedelta(seconds=60)
-WORKER_KINDS = ("implement", "prepare_checks", "verify")
+WORKER_KINDS = ("implement", "prepare_checks", "verify", "goal_step")
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,7 @@ class Lease:
     executor_id: UUID
     expires_at: datetime
     org_id: UUID
+    kind: str = ""
 
 
 def clock(tx: Tx) -> datetime:
@@ -56,6 +57,8 @@ def locked(tx: Tx, task_id: UUID, org_id: UUID | None = None) -> dict:
 
 
 def tools(task: dict) -> set[str]:
+    if task["kind"] == "goal_step":
+        return {"project_read"}
     if task["kind"] == "personal":
         return {"personal_model"}
     return TOOLS[ROLES.get(task["kind"], "coordinator")]
@@ -69,6 +72,10 @@ def require_access(tx: Tx, task: dict) -> None:
     org, project = task["org_id"], task["project_id"]
     executor, human = task["executor_id"], task["responsible_id"]
     project_scope(tx, org, human, project, "share")
+    if task["kind"] == "goal_step":
+        from worklore.goals.dispatch import require_step
+        require_step(tx, task)
+        return
     if task["kind"] == "personal":
         # T03 spends the grant and checks the exact signed read receipt on
         # both sides of the call. This check never spends the allowance again.
@@ -135,11 +142,17 @@ def authorized(tx: Tx, task: dict) -> bool:
     except HTTPException as exc:
         state = "reassign" if task["baseline_id"] and exc.status_code != 409 else "paused"
         stop(tx, task, state, task["executor_id"], "当前授权或基线已失效", outcome="authorization_changed")
+        if task["kind"] == "goal_step":
+            from worklore.goals.dispatch import lost_access
+            lost_access(tx, task)
         return False
     return True
 
 
 def _valid_inputs(tx: Tx, task: dict, inputs: list[UUID]) -> bool:
+    if task["kind"] == "goal_step":
+        from worklore.goals.dispatch import inputs as expected
+        return tuple(inputs) == expected(tx, task["id"])
     refs = tx.execute("SELECT kind,state,output_id FROM tasks WHERE baseline_id=%s", (task["baseline_id"],))
     rows = list(refs)
     available = {row["output_id"] for row in rows if row["output_id"]} | {task["baseline_id"]}
@@ -155,7 +168,13 @@ def offer(tx: Tx, task_id: UUID, target: UUID, inputs: list[UUID], *,
     if task["state"] not in ("ready", "offered", "running") or not authorized(tx, task):
         return None
     sender_id = sender_id or task["responsible_id"]
-    if sender_id != task["responsible_id"]:
+    if task["kind"] == "goal_step":
+        if sender_id != task["responsible_id"]:
+            raise HTTPException(403, "只能由任务责任人发出交接")
+        if task["state"] == "ready":
+            from worklore.goals.dispatch import bind
+            bind(tx, task, inputs)
+    elif sender_id != task["responsible_id"]:
         sources = tx.execute(
             "SELECT kind FROM tasks WHERE baseline_id=%s AND executor_id=%s",
             (task["baseline_id"], sender_id),
@@ -206,7 +225,7 @@ def start(tx: Tx, task: dict, *, handoff_id: UUID | None = None) -> Lease:
         (row["task_id"], row["org_id"], row["epoch"], row["attempt"], row["executor_id"], handoff_id, started),
     )
     events.record(tx, task["id"], "claimed", row["executor_id"])
-    return Lease(**row)
+    return Lease(**row, kind=task["kind"])
 
 
 def _receive(tx: Tx, handoff_id: UUID, actor: Actor) -> tuple[dict, dict] | None:
@@ -225,6 +244,10 @@ def _receive(tx: Tx, handoff_id: UUID, actor: Actor) -> tuple[dict, dict] | None
     if not authorized(tx, task):
         return None
     if task["state"] == "offered" and job["expires_at"] <= clock(tx):
+        if task["kind"] == "goal_step":
+            from worklore.goals.dispatch import expired
+            expired(tx, task)
+            return None
         coordinators = candidates(tx, task["project_id"], "coordinator")
         for agent in coordinators:
             events.record(tx, task["id"], "handoff_timeout", actor.id, recipient_id=agent.id)

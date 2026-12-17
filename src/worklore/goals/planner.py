@@ -35,11 +35,17 @@ def _call(tx, goal, owner, correction):
                              "workload": c.workload, "source_ids": list(map(str, c.source_ids))} for c in pool]
     if not any(a["actor_id"] != b["actor_id"] for a in pools["synthesize"] for b in pools["challenge"]):
         raise HTTPException(409, "缺少能独立核对协调者汇总结果的测试智能体")
+    if len(pools["challenge"]) == 1:
+        reviewer = pools["challenge"][0]["actor_id"]
+        for op in ("investigate", "synthesize"):
+            pools[op] = [a for a in pools[op] if a["actor_id"] != reviewer]
     inputs = {"goal": goal.goal, "checks": list(goal.checks), "index": _index(tx, goal.refs),
               "candidates": pools, "responsible_id": str(owner.id), "correction": correction}
     prompt = ("根据目标、资料索引、能力与负担安排只读工作。每个验收项都要有调查、汇总、独立核对的依赖路径。"
               "check_ids 从 1 开始。节点 key 用英文字母开头。requires 列前置 key。只用对应候选 actor_id "
               "和给定 responsible_id，选必要的 source_ids，说明选人理由。核对者不能调查或汇总自己核对的内容。"
+              "同一人可以调查多项工作。每条验收项必须从调查经过汇总到独立核对，沿途各节点都要列出对应的 check_ids。"
+              "需要查证约定时，把相关文档和代码同时分给调查者。不要让每位调查者承担不相关的验收项。"
               "如有 correction，修正所示错误并重新输出完整计划。")
     return agent, ModelCall(goal.org_id, "goal_plan", prompt, tuple(str(r.id) for r in goal.refs),
                             inputs, Proposal.model_json_schema(), alias)
@@ -66,6 +72,8 @@ def propose(transaction: Callable, model: ModelPort, write: WriteRequest, baseli
         current = tx.execute("SELECT id,version FROM goal_plans WHERE baseline_id=%s AND is_current FOR UPDATE",
                              (baseline_id,)).fetchone()
         if current:
+            from .dispatch import activate
+            activate(tx, current["id"])
             command.record(tx, current["id"], current["version"], {"scope": goal.scope_digest})
             return goal, current["id"]
         return goal, None

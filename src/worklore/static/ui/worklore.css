@@ -2117,6 +2117,60 @@ textarea {
   gap: var(--space-2);
 }
 
+/* Goal details keep the handoff order visible even on narrow screens. */
+.wl-goal-plan > .wl-panel__head,
+.wl-goal-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.wl-goal-progress progress {
+  accent-color: var(--accent);
+  width: 108px;
+  height: 8px;
+}
+.wl-goal-step {
+  min-width: 0;
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 88px;
+  overflow-wrap: anywhere;
+}
+.wl-goal-step > * + * { margin-top: var(--space-2); }
+.wl-goal-step .wl-panel__head { align-items: flex-start; }
+.wl-goal-step h3 { line-height: 1.55; font-size: var(--text-md); }
+.wl-goal-step .wl-goal-agent { color: var(--agent); }
+.wl-goal-state {
+  border-radius: var(--radius-control);
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-2);
+}
+.wl-goal-state:is([data-state="ready"],[data-state="offered"],[data-state="running"]) {
+  background: var(--bg-selected);
+  color: var(--accent);
+}
+.wl-goal-state:is([data-state="blocked"],[data-state="paused"],[data-state="reassign"],[data-state="returned"]) {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.wl-goal-state[data-state="done"] { background: var(--ok-bg); color: var(--ok); }
+.wl-goal-result {
+  background: var(--bg-subtle);
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--space-3) var(--space-4);
+}
+.wl-goal-action:not([open]) { display: inline-block; margin-right: var(--space-4); }
+.wl-goal-action summary { color: var(--accent); font-size: var(--text-sm); cursor: pointer; }
+.wl-goal-action form { padding-block: var(--space-3); }
+.wl-goal-action .wl-select { max-width: 100%; }
+#goal-history li { padding-bottom: var(--space-3); overflow-wrap: anywhere; }
+#goal-history li:target { background: var(--bg-selected); scroll-margin-top: 88px; }
+#goal-history li::marker { color: var(--fg-muted); }
+
 .wl-stack {
   display: flex;
   flex-direction: column;
