@@ -218,6 +218,7 @@ def save_proposal(tx, row, query, result, log_id):
                (draft, row["id"], Jsonb(result.model_dump(mode="json"))))
     tx.execute("UPDATE briefs SET title=%s,version=version+1 WHERE id=%s", (result.goal[:120], row["brief_id"]))
 
+
 def proposal(tx, viewer, brief, draft_id=None):
     row = tx.execute(
         """SELECT d.*,p.result,q.authority,q.agent_id,q.actor_id FROM baseline_drafts d
@@ -232,7 +233,15 @@ def proposal(tx, viewer, brief, draft_id=None):
     refs = resolve_refs(tx, viewer, project, tuple(row["source_ids"]))
     agent = Actor(row["agent_id"], viewer.org_id, "org_agent", None)
     author = Actor(row["actor_id"], viewer.org_id, "human", None)
-    if _stamp(tx, author, agent, project, refs) != row["authority"]:
+    # A draft still requires the original author and coordinator. A confirmed
+    # baseline has its own authority; the owner can recover a stopped plan.
+    accepted = tx.execute(
+        "SELECT id FROM baselines WHERE brief_id=%s AND version=%s AND draft_id=%s",
+        (brief["id"], brief["baseline_version"], row["id"]),
+    ).fetchone()
+    if accepted and draft_id is None:
+        load_goal(tx, viewer, accepted["id"], strict_agents=False)
+    elif _stamp(tx, author, agent, project, refs) != row["authority"]:
         raise unavailable()
     return row, refs
 

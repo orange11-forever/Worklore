@@ -133,6 +133,9 @@ def stop(tx: Tx, task: dict, state: str, actor_id: UUID, reason: str, *, outcome
         ).fetchone()
         recipient = owner["actor_id"] if owner else task["responsible_id"]
     events.record(tx, task["id"], state, actor_id, reason, recipient_id=recipient)
+    if task["kind"] == "goal_step" and state in ("paused", "blocked", "reassign"):
+        from worklore.goals.dispatch import internal_stopped
+        internal_stopped(tx, task, reason)
 
 
 def authorized(tx: Tx, task: dict) -> bool:

@@ -25,7 +25,8 @@ def test_no_conflicted_candidates_in_prompt_or_controls(case):
     assert str(check) not in s.calls[-1].inputs["peers"]
 
 
-def test_reviewer_reassignment_cannot_use_prior_peer(case):
+@pytest.mark.parametrize("origin", ["inspect_ui", "check"])
+def test_reviewer_reassignment_cannot_use_prior_peer(case, origin):
     from tests.goal_case import configure
     from tests.workflow import Scenario
     from worklore.agents.registry import seed_agent
@@ -59,7 +60,11 @@ def test_reviewer_reassignment_cannot_use_prior_peer(case):
     s.plan_id=planner.propose(s.tx,s,WriteRequest(s.owner,uuid4(),3,preview(s)),s.baseline_id)
     from worklore.identity.accounts import Actor
     s.actors["backup"] = Actor(extra, s.org, "org_agent", None)
-    qid, _waiter, gap=ask(s,target="backup")
+    if origin == "check":
+        configure_work(s)
+        assert worker.run_once(s.tx, s)
+        assert worker.run_once(s.tx, s)
+    qid, _waiter, gap=ask(s,key=origin,target="backup")
     lease=reply_task(s)
     with s.tx() as tx:
         reply=questions.Reply(conclusion="依据明确",refs=gap.refs,unresolved=[],
@@ -188,3 +193,29 @@ def test_human_clarification_follows_dependent_summary_not_sibling(case):
             assert any(a["kind"] == "decision" and "核实下游接口" in a["conclusion"]
                        for a in call.inputs["answers"])
     assert node(s, "check")["state"] == "done"
+
+
+def test_peer_job_without_budget_goes_to_human(case):
+    s = configure_work(planned(case))
+    qid, waiter, _ = ask(s)
+    with s.tx() as tx:
+        tx.execute("UPDATE goal_usage SET used=model_limit")
+    for _ in range(3):
+        worker.run_once(s.tx, s)
+    assert s.one("SELECT status FROM goal_questions WHERE id=%s", (qid,))["status"] == "needs_human"
+    assert s.one("SELECT state FROM tasks WHERE id=%s", (waiter.task_id,))["state"] == "waiting"
+    assert "澄清目标依据" in s.get("/inbox").text
+
+
+def test_approved_project_stays_manageable_when_coordinator_disabled(case):
+    from worklore.tasks.control import invalidate_access
+    s = planned(case)
+    with s.tx() as tx:
+        tx.execute("UPDATE actors SET enabled=false WHERE id=%s", (s.agent.id,))
+        invalidate_access(tx, s.org)
+    page = s.get(s.goal_path)
+    assert page.status_code == 200 and "管理任务" in page.text
+    assert s.get(s.goal_path,"guest").status_code == 404
+    with s.tx() as tx:
+        tx.execute("UPDATE project_shares SET source_version=source_version+1")
+    assert s.get(s.goal_path).status_code == 404

@@ -165,7 +165,6 @@ def _request(tx, task, job, correction):
 
 def _block(tx, task, reason):
     handoff.stop(tx, task, "blocked", task["executor_id"], reason)
-    questions.unavailable_reply(tx, task["id"])
 
 
 def _prepare(tx, lease, correction, operation_id):

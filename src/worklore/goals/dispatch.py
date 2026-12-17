@@ -186,7 +186,7 @@ def _independent(tx, step, executor):
     if step["operation"] == "challenge" and not conflicts:
         conflicts = tx.execute(
             """WITH RECURSIVE upstream(key) AS (
-                   SELECT requires_key FROM goal_edges WHERE plan_id=%s AND step_key=%s
+                   SELECT key FROM goal_steps WHERE plan_id=%s AND key=%s
                    UNION SELECT e.requires_key FROM upstream u JOIN goal_edges e ON e.step_key=u.key
                      WHERE e.plan_id=%s
                ) SELECT 1 FROM upstream u JOIN goal_steps s ON s.key=u.key AND s.plan_id=%s
@@ -285,23 +285,29 @@ def ready_inputs(tx, task_id):
     return list(refs)
 
 
+def internal_stopped(tx, task, reason):
+    """A hidden peer job or plan change must never strand the visible request."""
+    job = execution(tx, task["id"])
+    if job["operation"] == "reply":
+        from . import questions
+        questions.unavailable_reply(tx, task["id"])
+    elif job["operation"] == "replan":
+        tx.execute("""UPDATE goal_triggers SET state='blocked',block_reason=%s
+                      WHERE id=%s AND state='pending'""", (reason, job["internal_id"]))
+
+
 def lost_access(tx, task):
     from . import questions, replan
 
-    job = execution(tx, task["id"])
-    if job["operation"] == "reply":
-        questions.unavailable_reply(tx, task["id"])
-    elif job["operation"] == "replan":
-        tx.execute("""UPDATE goal_triggers SET state='blocked',block_reason='协调者授权已变化'
-                      WHERE id=%s AND state='pending'""", (job["internal_id"],))
-    else:
-        questions.close(tx, [task["id"]])
-        try:
-            with tx.transaction():
-                replan.enqueue(tx, task["id"], "执行者或任务授权失效，请检查替补人选")
-        except HTTPException:
-            # No current authorized coordinator or source. The original task stays on hold.
-            return
+    if execution(tx, task["id"])["internal_id"]:
+        return
+    questions.close(tx, [task["id"]])
+    try:
+        with tx.transaction():
+            replan.enqueue(tx, task["id"], "执行者或任务授权失效，请检查替补人选")
+    except HTTPException:
+        # No current authorized coordinator or source. The original task stays on hold.
+        return
 
 
 def expired(tx, task):
