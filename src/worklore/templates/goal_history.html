@@ -1,0 +1,13 @@
+{% if timeline %}
+<section class="wl-panel" id="goal-history" aria-labelledby="goal-history-title">
+  <h2 id="goal-history-title">协作记录</h2>
+  <ol>
+    {% for entry in timeline %}
+    <li id="event-{{ entry.event_id }}">
+      <p class="wl-muted wl-copy"><time datetime="{{ entry.created_at.isoformat() }}">{{ entry.created_at.strftime('%m-%d %H:%M %Z') }}</time> · {{ entry.actor }}</p>
+      <p class="wl-copy">{{ entry.summary }}</p>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}

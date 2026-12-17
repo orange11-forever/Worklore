@@ -218,7 +218,22 @@ def save_proposal(tx, row, query, result, log_id):
                (draft, row["id"], Jsonb(result.model_dump(mode="json"))))
     tx.execute("UPDATE briefs SET title=%s,version=version+1 WHERE id=%s", (result.goal[:120], row["brief_id"]))
 
-def proposal(tx, viewer, brief, draft_id=None):
+
+def visible_proposal(tx, viewer, brief):
+    """A stale pending revision must not hide the independently authorized current plan."""
+    try:
+        return proposal(tx, viewer, brief)
+    except HTTPException:
+        current = tx.execute(
+            "SELECT draft_id FROM baselines WHERE brief_id=%s AND version=%s AND org_id=%s",
+            (brief["id"], brief["baseline_version"], viewer.org_id),
+        ).fetchone()
+        if not current:
+            raise
+        return proposal(tx, viewer, brief, current["draft_id"], confirmed_view=True)
+
+
+def proposal(tx, viewer, brief, draft_id=None, *, confirmed_view=False):
     row = tx.execute(
         """SELECT d.*,p.result,q.authority,q.agent_id,q.actor_id FROM baseline_drafts d
            JOIN goal_proposals p ON p.draft_id=d.id JOIN goal_requests q ON q.id=p.request_id
@@ -232,7 +247,15 @@ def proposal(tx, viewer, brief, draft_id=None):
     refs = resolve_refs(tx, viewer, project, tuple(row["source_ids"]))
     agent = Actor(row["agent_id"], viewer.org_id, "org_agent", None)
     author = Actor(row["actor_id"], viewer.org_id, "human", None)
-    if _stamp(tx, author, agent, project, refs) != row["authority"]:
+    # A draft still requires the original author and coordinator. A confirmed
+    # baseline has its own authority; the owner can recover a stopped plan.
+    accepted = tx.execute(
+        "SELECT id FROM baselines WHERE brief_id=%s AND version=%s AND draft_id=%s",
+        (brief["id"], brief["baseline_version"], row["id"]),
+    ).fetchone()
+    if accepted and (confirmed_view or draft_id is None):
+        load_goal(tx, viewer, accepted["id"], strict_agents=False)
+    elif _stamp(tx, author, agent, project, refs) != row["authority"]:
         raise unavailable()
     return row, refs
 
@@ -293,6 +316,11 @@ def confirm(tx: Tx, write: WriteRequest, brief_id: UUID, draft_id: UUID, scope: 
            SELECT %s,%s,%s,n,id FROM unnest(%s::uuid[]) WITH ORDINALITY AS src(id,n)""",
         (key, project, actor.org_id, draft["source_ids"]),
     )
+    if version > 1:
+        from .dispatch import close_baseline
+        previous = tx.execute("SELECT id FROM baselines WHERE brief_id=%s AND version=%s",
+                              (brief_id, version-1)).fetchone()
+        close_baseline(tx, previous["id"])
     tx.execute("UPDATE briefs SET baseline_version=%s,version=version+1 WHERE id=%s", (version, brief_id))
     tx.execute("INSERT INTO brief_events(brief_id,actor_id,baseline_id,event) VALUES (%s,%s,%s,%s)",
                (brief_id, actor.id, key, "superseded" if version > 1 else "confirmed"))

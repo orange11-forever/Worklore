@@ -1,0 +1,129 @@
+{% from "components/forms.html" import account_fields %}
+{% macro proof(v) -%}
+  {{ account_fields(shell, uuid4(), v) }}
+  <input type="hidden" name="preview" value="{{ preview }}">
+{%- endmacro %}
+{% if plan_unavailable %}
+<section class="wl-panel"><p>目标的资料或授权已变化，请重新核对。</p></section>
+{% elif baseline_id and not active_plan %}
+<section class="wl-panel" id="goal-plan">
+  <h2>只读协作</h2>
+  {% if plan_blocker %}<p class="wl-muted">{{ plan_blocker }}</p>
+  {% elif manager and not pending %}
+  <p>协调智能体将按本版验收项分工。计划通过校验后，后台会依次开展调查、汇总与独立核对。</p>
+  <form method="post" action="/goals/{{ brief.id }}/plans">
+    {{ proof(version) }}<input type="hidden" name="baseline_id" value="{{ baseline_id }}">
+    <button class="wl-btn wl-btn--primary" type="submit" data-write>生成计划并启动调查</button>
+  </form>
+  {% else %}<p>等待负责人确认并启动。</p>{% endif %}
+</section>
+{% elif active_plan %}
+<section class="wl-panel wl-goal-plan" id="goal-plan">
+  <div class="wl-panel__head">
+    <h2>协作计划 V{{ active_plan.version }}</h2>
+    <div class="wl-goal-progress"><progress aria-label="计划进度" max="{{ steps|length or 1 }}" value="{{ completed }}"></progress><strong>已完成 {{ completed }} / {{ steps|length }}</strong></div>
+  </div>
+  {% set prompts = goal_questions | selectattr('status', 'equalto', 'needs_human') | list %}
+  <div class="wl-goal-shortcuts">
+    {% if prompts %}<a class="wl-btn wl-btn--primary" href="#question-{{ prompts[0].id }}">有 {{ prompts|length }} 项需要你澄清</a>{% endif %}
+    {% if timeline %}<a href="#ask-progress">问协作进展</a><a href="#goal-history">查看协作记录</a>{% endif %}
+  </div>
+  {% if pending %}<p>当前显示的是上一版已确认目标的进展。确认新版将终止旧版未完成的工作。</p>{% endif %}
+  {% if verified %}
+    <p>影响分析已独立核对。项目代码与测试尚未执行。</p>
+  {% elif active_steps %}
+    <p class="wl-muted">当前有 {{ active_steps|length }} 项工作{{ '可并行推进' if active_steps|length > 1 else '可推进' }}。刷新页面查看最新进展。</p>
+  {% endif %}
+  {% for t in triggers %}
+    <p class="wl-copy">{{ t.block_reason or '等待协调智能体调整计划' }} · {{ t.reason }}</p>
+    {% if manager and t.displaced %}
+      <form method="post" action="/goals/{{ brief.id }}/triggers/{{ t.id }}/review">
+        {{ proof(active_plan.version) }}
+        <button class="wl-btn wl-btn--secondary" type="submit" data-write>在当前计划中复核</button>
+      </form>
+    {% endif %}
+  {% endfor %}
+  {% if not steps and manager %}
+    <form method="post" action="/goals/{{ brief.id }}/plans">
+      {{ proof(version) }}<input type="hidden" name="baseline_id" value="{{ baseline_id }}">
+      <button type="submit" class="wl-btn wl-btn--primary" data-write>重新校验并启用</button>
+    </form>
+  {% endif %}
+  {% for step in steps %}
+  <article class="wl-goal-step" id="step-{{ step.id }}" data-state="{{ step.state }}">
+    <div class="wl-panel__head">
+      <h3 class="wl-copy">{{ operations[step.operation] }} · {{ step.purpose|truncate(50, true, '…', 0) }}</h3>
+      <strong class="wl-goal-state" data-state="{{ 'returned' if step.verdict == 'returned' else step.state }}">{{ '已退回' if step.verdict == 'returned' else states[step.state] }}</strong>
+    </div>
+    <p class="wl-muted wl-copy"><b class="wl-goal-agent">{{ step.executor }}</b> · 责任人 {{ step.owner }} · 验收项 {{ step.check_ids|join('、') }} · 第 {{ step.generation }} 次 · 工具 {{ step.tools_used }}/{{ step.tool_limit }}</p>
+    {% if step.requires %}<p class="wl-muted wl-copy">依赖 {% for label in step.requires %}{{ label|truncate(22, true, '…', 0) }}{% if not loop.last %}、{% endif %}{% endfor %}</p>{% endif %}
+    <details class="wl-goal-note">
+      <summary>任务与分工依据</summary>
+      <p class="wl-copy">{{ step.purpose }}</p>
+      <p class="wl-copy">{{ step.assignment }}</p>
+      {% if step.requires %}<p class="wl-copy">完整依赖 · {{ step.requires | join('、') }}</p>{% endif %}
+    </details>
+    {% if step.reason %}<p class="wl-copy">{{ step.reason }}</p>{% endif %}
+    {% if step.summary %}
+      <details class="wl-goal-result" {% if step.operation == 'challenge' %}open{% endif %}>
+        <summary>查看{{ operations[step.operation] }}结论与 {{ step.citations|length }} 处依据</summary>
+        <p class="wl-copy">{{ step.summary }}</p>
+        {% for r in step.citations %}<p class="wl-muted wl-copy">{{ {'instruction':'原始需求','share':'项目分享'}.get(r.kind,r.resource) }} · {{ r.digest[:10] }}</p>{% endfor %}
+      </details>
+    {% endif %}
+    {% if manager and step.state not in ['done','cancelled'] %}
+    <details class="wl-goal-action">
+      <summary>管理任务</summary>
+      <form class="wl-form" method="post" action="/goals/{{ brief.id }}/steps/{{ step.id }}/control">
+        {{ proof(step.version) }}
+        <label class="wl-field">操作理由<input class="wl-input" name="reason" required maxlength="1000"></label>
+        {% if step.candidates %}
+        <label class="wl-field">改派给
+          <select class="wl-select" name="executor_id">
+            {% for a in agents if a.id in step.candidates %}<option value="{{ a.id }}">{{ a.display_name }}</option>{% endfor %}
+          </select>
+        </label>
+        {% endif %}
+        <div class="wl-actions">
+          {% if step.state != 'reassign' %}
+          <button type="submit" name="action" value="{{ 'resume' if step.state in ['paused','blocked'] else 'pause' }}" class="wl-btn wl-btn--primary" data-write>{{ '恢复' if step.state in ['paused','blocked'] else '暂停' }}</button>
+          {% endif %}
+          {% if step.candidates %}<button type="submit" name="action" value="reassign" class="wl-btn wl-btn--secondary" data-write>改派</button>{% endif %}
+          <button type="submit" name="action" value="cancel" class="wl-btn wl-btn--secondary" data-write>取消任务</button>
+        </div>
+      </form>
+    </details>
+    {% endif %}
+    {% if manager and step.state != 'cancelled' %}
+    <details class="wl-goal-action">
+      <summary>补充依据并申请调整计划</summary>
+      <form class="wl-form" method="post" action="/goals/{{ brief.id }}/steps/{{ step.id }}/evidence">
+        {{ proof(step.version) }}
+        <label class="wl-field">已批准的来源
+        <select class="wl-select" name="source_id">{% for r in step.sources %}<option value="{{ r.id }}">{{ {'instruction':'原始需求','share':'项目分享'}.get(r.kind,r.resource) }} · {{ r.digest[:10] }}</option>{% endfor %}</select>
+        </label>
+        <label class="wl-field">发现了什么变化？<textarea class="wl-input" name="reason" rows="2" required maxlength="1000"></textarea></label>
+        <div><button type="submit" class="wl-btn wl-btn--secondary" data-write>提请调整</button></div>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% include "goal_question.html" %}
+{% if timeline %}
+<section class="wl-panel" id="ask-progress">
+  <h2>问协作进展</h2>
+  <form class="wl-form" method="post" action="/goals/{{ brief.id }}/ask">
+    {{ proof(version) }}
+    <label class="wl-field">关于本目标的进展问题<input class="wl-input" name="question" placeholder="哪些调查需要重做？" required maxlength="1000"></label>
+    <div><button class="wl-btn wl-btn--secondary" type="submit" data-write>查询记录</button></div>
+  </form>
+  {% if progress_reply is defined %}
+    {% for claim in progress_reply %}<p class="wl-copy">{{ claim.text }} <a href="#event-{{ claim.event_id }}">查看依据</a></p>
+    {% else %}<p>没有新的可核实结论。已完成的请求不会重复调用模型。</p>{% endfor %}
+  {% endif %}
+</section>
+{% include "goal_history.html" %}
+{% endif %}
+{% endif %}

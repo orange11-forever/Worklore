@@ -10,6 +10,10 @@
     {% if not pending %}<span>已确认 · V{{ brief.baseline_version }}</span>{% endif %}
     <p class="wl-muted">模型调用 {{ usage.used }} / {{ usage.model_limit }} · 已预留 {{ usage.reserved }} 次</p>
   </header>
+  {% if revision_hidden %}
+  <p class="wl-muted">正在显示有权查看的已确认版本。最新草案已不可用，仍可管理原有协作任务。</p>
+  {% endif %}
+  {% include "goal_plan.html" %}
   <section class="wl-panel">
     {% if instruction %}<h2>原始需求</h2><p class="wl-copy">{{ instruction }}</p>{% endif %}
     <h2>目标与验收</h2>
@@ -45,7 +49,7 @@
     {% endif %}
   </section>
   {% endif %}
-  {% if manager %}
+  {% if manager and not revision_hidden %}
   <details class="wl-panel" {% if result.questions %}open{% endif %}>
     <summary>补充资料或修改需求</summary>
     {{ query(shell, project_id, version, uuid4(), agents, files, shares, snapshot, can_propose, preview, brief, selected, instruction, draft.agent_id) }}

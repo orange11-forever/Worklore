@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -17,7 +17,7 @@ from worklore.sources import sync
 from worklore.ui.context import build_shell
 from worklore.ui.render import render
 
-from . import analysis, service
+from . import analysis, decisions, operations, planner, service, workspace
 from .contracts import GoalQuery, GoalScope, WriteRequest
 from .scope import authority, unavailable
 
@@ -29,6 +29,30 @@ class Submission(BaseModel):
     context_version: int
     expected_version: int = Field(ge=1)
     preview: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class PlanForm(Submission):
+    baseline_id: UUID
+
+
+class ControlForm(Submission):
+    action: Literal["pause", "resume", "cancel", "reassign"]
+    reason: str
+    executor_id: UUID | None = None
+
+
+class EvidenceForm(Submission):
+    source_id: UUID
+    reason: str
+
+
+class DecisionForm(Submission):
+    choice: Literal["clarify", "change_scope"]
+    reason: str
+
+
+class ProgressForm(Submission):
+    question: str = Field(min_length=1, max_length=1000)
 
 
 class QueryForm(Submission):
@@ -101,10 +125,10 @@ def _history(tx, actor, project_id):
     ).fetchall()
     for row in rows:
         try:
-            draft, _ = service.proposal(tx, actor, row)
+            draft, _ = service.visible_proposal(tx, actor, row)
         except HTTPException:
             continue
-        yield {"id": row["id"], "title": row["title"], "pending": draft["revision"] == row["version"]}
+        yield {"id": row["id"], "title": draft["goal"][:120], "pending": draft["revision"] == row["version"]}
 
 
 def _excerpts(tx, actor, results, refs):
@@ -121,7 +145,7 @@ def _excerpts(tx, actor, results, refs):
 
 
 def register_goal_routes(app: FastAPI, templates):
-    def page(request, project_id=None, *, brief_id=None, response=None, write=None, csrf=None):
+    def page(request, project_id=None, *, brief_id=None, response=None, write=None, csrf=None, progress=None):
         with app.state.transaction() as tx:
             session = check_org_write(tx, request, csrf) if write else _session(tx, request)
             actor = session.actor
@@ -141,7 +165,9 @@ def register_goal_routes(app: FastAPI, templates):
             result, refs = None, ()
             if brief_id:
                 template = "goal.html"
-                draft, refs = service.proposal(tx, actor, brief)
+                draft, refs = service.visible_proposal(tx, actor, brief)
+                brief = brief | {"title": draft["goal"][:120]}
+                context["revision_hidden"] = draft["revision"] + 1 < brief["version"]
                 result = draft["result"]
                 selected = {UUID(r.resource) if r.kind == "share" else r.id for r in refs}
                 instruction = tx.execute(
@@ -152,6 +178,11 @@ def register_goal_routes(app: FastAPI, templates):
                 context.update(brief=brief, draft=draft, usage=usage, selected=selected,
                                version=brief["version"], instruction=instruction["body"] if instruction else "",
                                pending=draft["revision"] == brief["version"])
+                if brief["baseline_version"]:
+                    context.update(workspace.panel(tx, actor, brief, context["manager"]))
+                if progress is not None:
+                    from .progress import visible_claims
+                    context["progress_reply"] = visible_claims(progress, context.get("timeline", []))
             else:
                 context["goals"] = list(_history(tx, actor, project_id))
                 if response:
@@ -211,3 +242,62 @@ def register_goal_routes(app: FastAPI, templates):
             write = WriteRequest(actor, form.command_id, form.expected_version, form.preview)
             service.confirm(tx, write, brief_id, form.draft_id, GoalScope(tuple(form.agents), form.model_limit))
         return RedirectResponse(f"/goals/{brief_id}", 303)
+
+    def write_request(tx, request, form):
+        actor = check_org_write(tx, request, form.csrf_token).actor
+        return WriteRequest(actor, form.command_id, form.expected_version, form.preview)
+
+    @app.post("/goals/{brief_id}/plans")
+    def start_plan(request: Request, brief_id: UUID, form: Annotated[PlanForm, Form()]):
+        with app.state.transaction() as tx:
+            write = write_request(tx, request, form)
+            goal = operations.goal_for(tx, write.actor, brief_id, manage=True)
+            if goal.baseline_id != form.baseline_id:
+                raise unavailable()
+            if tx.execute("SELECT 1 FROM baseline_drafts d JOIN briefs b ON b.id=d.brief_id "
+                          "WHERE b.id=%s AND d.revision=b.version", (brief_id,)).fetchone():
+                raise HTTPException(409, "请先确认新目标")
+        planner.propose(app.state.transaction, app.state.model, write, goal.baseline_id,
+                        check_session=lambda tx: check_org_write(tx, request, form.csrf_token).actor)
+        return RedirectResponse(f"/goals/{brief_id}#goal-plan", 303)
+
+    @app.post("/goals/{brief_id}/steps/{task_id}/control")
+    def control(request: Request, brief_id: UUID, task_id: UUID, form: Annotated[ControlForm, Form()]):
+        with app.state.transaction() as tx:
+            operations.intervene(tx, write_request(tx, request, form), brief_id, task_id,
+                                 form.action, form.reason, form.executor_id)
+        return RedirectResponse(f"/goals/{brief_id}#step-{task_id}", 303)
+
+    @app.post("/goals/{brief_id}/steps/{task_id}/evidence")
+    def evidence(request: Request, brief_id: UUID, task_id: UUID, form: Annotated[EvidenceForm, Form()]):
+        with app.state.transaction() as tx:
+            operations.add_evidence(tx, write_request(tx, request, form), brief_id, task_id,
+                                    form.source_id, form.reason)
+        return RedirectResponse(f"/goals/{brief_id}#goal-plan", 303)
+
+    @app.post("/goals/{brief_id}/triggers/{trigger_id}/review")
+    def review_evidence(request: Request, brief_id: UUID, trigger_id: UUID, form: Annotated[Submission, Form()]):
+        with app.state.transaction() as tx:
+            operations.review_evidence(tx, write_request(tx, request, form), brief_id, trigger_id)
+        return RedirectResponse(f"/goals/{brief_id}#goal-plan", 303)
+
+    @app.post("/goals/{brief_id}/questions/{question_id}/resolve")
+    def resolve(request: Request, brief_id: UUID, question_id: UUID, form: Annotated[DecisionForm, Form()]):
+        with app.state.transaction() as tx:
+            write = write_request(tx, request, form)
+            if not tx.execute("""SELECT 1 FROM goal_questions q JOIN baselines v ON v.id=q.baseline_id
+                                WHERE q.id=%s AND v.brief_id=%s AND v.org_id=%s""",
+                              (question_id, brief_id, write.actor.org_id)).fetchone():
+                raise unavailable()
+            decisions.resolve(tx, write, question_id, form.choice, form.reason)
+        return RedirectResponse(f"/goals/{brief_id}#question-{question_id}", 303)
+
+    @app.post("/goals/{brief_id}/ask")
+    def progress(request: Request, brief_id: UUID, form: Annotated[ProgressForm, Form()]):
+        from .progress import ask
+
+        with app.state.transaction() as tx:
+            write = write_request(tx, request, form)
+        reply = ask(app.state.transaction, app.state.model, write, brief_id, form.question,
+                    lambda tx: check_org_write(tx, request, form.csrf_token).actor)
+        return page(request, brief_id=brief_id, progress=reply, write=write, csrf=form.csrf_token)
