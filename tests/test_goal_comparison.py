@@ -87,7 +87,7 @@ def setup_project(s, variant):
     return source, ids
 
 
-@pytest.mark.parametrize("variant", ["A", "B", "C"])
+@pytest.mark.parametrize("variant", ["A", "B", "C", "B-mid"])
 def test_offline_comparison(case, tmp_path, monkeypatch, variant):
     s = configure(SourceCase(case, tmp_path, monkeypatch))
     source, ids = setup_project(s, variant)
@@ -101,6 +101,7 @@ def test_offline_comparison(case, tmp_path, monkeypatch, variant):
             if "src/export.py" in sources:
                 summary = "复用 export_all，核对字段映射"
             elif inputs.get("changes"):
+                assert any(change["reason"] == "页面显示20条，实际匹配32条" for change in inputs["changes"])
                 summary = "增加跨页检查，20+12 条去重后核对顺序"
             elif inputs["answers"]:
                 summary = "按约定遍历分页取数并保持筛选与排序"
@@ -147,10 +148,16 @@ def test_offline_comparison(case, tmp_path, monkeypatch, variant):
                 return
         pytest.fail("worker did not become idle")
 
-    drain()
+    if variant == "B-mid":
+        for _ in range(5):
+            assert run_once(s.tx, s)
+        assert current(s)["check"]["state"] == "ready"
+    else:
+        drain()
     old = current(s)
     assert old["privacy"]["state"] == "done"
-    assert s.one("SELECT used,reserved FROM goal_usage") == {"used": 9 if variant == "B" else 7, "reserved": 0}
+    used = {"B": 9, "B-mid": 8}.get(variant, 7)
+    assert s.one("SELECT used,reserved FROM goal_usage") == {"used": used, "reserved": 0}
     assert s.one("""SELECT count(*) n FROM model_calls WHERE simulated AND call_id IS NOT NULL
                     AND actor_id IS NOT NULL AND status='completed'""")["n"] == len(s.calls)
     assert source in str([c.inputs for c in s.calls if c.role == "goal_investigate"])
@@ -160,7 +167,7 @@ def test_offline_comparison(case, tmp_path, monkeypatch, variant):
         assert old["paging"]["state"] == "waiting"
         assert s.one("SELECT count(*) n FROM goal_replies")["n"] == 2
         return
-    assert old["check"]["state"] == "done"
+    assert old["check"]["state"] == ("ready" if variant == "B-mid" else "done")
     paging = s.one("SELECT * FROM goal_findings WHERE task_id=%s", (old["paging"]["id"],))
     assert ids[0] in paging["refs"]
     if variant == "A":
@@ -182,7 +189,8 @@ def test_offline_comparison(case, tmp_path, monkeypatch, variant):
     assert old["privacy"]["id"] == after["privacy"]["id"]
     assert all(old[k]["id"] != after[k]["id"] for k in ("paging", "summary", "check"))
     assert after["check"]["state"] == "done"
-    assert s.one("SELECT used,reserved FROM goal_usage") == {"used": 13, "reserved": 0}
+    assert s.one("SELECT used,reserved FROM goal_usage") == {"used": used + 4, "reserved": 0}
+    assert next(c for c in s.calls if c.role == "goal_replan").inputs["reason"] == "页面显示20条，实际匹配32条"
     assert (
         "跨页" in s.one("SELECT summary FROM goal_findings WHERE task_id=%s", (after["paging"]["id"],))["summary"]
     )

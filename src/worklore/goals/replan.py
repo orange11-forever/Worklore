@@ -172,6 +172,9 @@ def check_task(tx, task):
     if not trigger:
         raise unavailable()
     goal, owner, agent = _current(tx, trigger["plan_id"])
+    # This gate runs before claim, again at model return, and immediately before
+    # applying the proposal. The entire proposed graph can quote earlier changes.
+    require_origins(tx, goal.baseline_id, trigger["task_id"])
     if (
         agent != task["executor_id"]
         or agent not in goal.agents
@@ -202,18 +205,41 @@ def _cancel(tx, task):
         handoff.stop(tx, task, "cancelled", task["responsible_id"], "计划已更新", outcome="superseded")
 
 
-def context(tx, task_id):
-    """Only called after dispatch has authorized all baseline sources."""
-    return [
-        {"reason": r["reason"], "source_id": str(r["source_id"]) if r["source_id"] else None, "keys": r["keys"]}
+def require_origins(tx, baseline_id, origin):
+    from . import dispatch
+
+    origins = {
+        r["task_id"]
         for r in tx.execute(
-            """SELECT g.* FROM goal_executions e JOIN goal_triggers g USING (baseline_id)
+            "SELECT task_id FROM goal_triggers WHERE baseline_id=%s AND state='applied'", (baseline_id,)
+        )
+    }
+    for task_id in origins | {origin}:
+        dispatch.require_provenance(tx, task_id)
+
+
+def context(tx, task_id):
+    """Recheck the answer chain even when the new generation has no questions."""
+    changes = []
+    rows = tx.execute(
+        """SELECT g.* FROM goal_executions e JOIN goal_triggers g USING (baseline_id)
                               JOIN goal_plan_changes c ON c.trigger_id=g.id
                               WHERE e.task_id=%s AND (e.key=ANY(c.redo) OR e.key=ANY(c.add_keys))
                               ORDER BY g.created_at""",
-            (task_id,),
+        (task_id,),
+    ).fetchall()
+    if rows:
+        # A later adjustment can itself quote an earlier adjustment.
+        require_origins(tx, rows[0]["baseline_id"], rows[0]["task_id"])
+    for r in rows:
+        changes.append(
+            {
+                "reason": r["reason"],
+                "source_id": str(r["source_id"]) if r["source_id"] else None,
+                "keys": r["keys"],
+            }
         )
-    ]
+    return changes
 
 
 def _tasks(tx, plan_id):
@@ -277,6 +303,7 @@ def classify(tx: Tx, plan_id: UUID, change: PlanChange) -> Impact:
     added, retired = new.keys() - old.keys(), old.keys() - new.keys()
     redo = set(trigger["keys"]) & new.keys()
     confirm = change.needs_confirmation or expanded or any(old[k].operation == "challenge" for k in retired)
+    confirm |= any(tasks[k]["executor_id"] != old[k].executor_id for k in retired)
     for key, step in new.items():
         confirm |= step.responsible_id != owner.id
         if key in added:
@@ -284,21 +311,25 @@ def classify(tx: Tx, plan_id: UUID, change: PlanChange) -> Impact:
             confirm |= bool(
                 tx.execute(
                     """SELECT 1 FROM goal_executions e JOIN tasks t ON t.id=e.task_id
-                   WHERE e.baseline_id=%s AND e.operation=%s AND e.check_ids && %s::integer[]
-                   AND (e.key=%s OR t.repair_count>0 OR t.tools_used>0 OR t.state='paused')""",
-                    (goal.baseline_id, step.operation, list(step.check_ids), key),
+                   WHERE e.baseline_id=%s AND (e.key=%s OR (e.operation=%s AND e.check_ids && %s::integer[]
+                   AND (t.repair_count>0 OR t.tools_used>0 OR t.state='paused')))""",
+                    (goal.baseline_id, key, step.operation, list(step.check_ids)),
                 ).fetchone()
             )
             confirm |= step.operation == "challenge" or bool(retired)
             continue
         task = tasks[key]
+        # Reassignment changes the live task, not the immutable plan snapshot.
+        # Never undo it based on a coordinator's earlier view of this task.
+        live_step = old[key].model_copy(update={"executor_id": task["executor_id"]})
+        confirm |= old[key].executor_id != task["executor_id"] and step.executor_id != task["executor_id"]
         if key in trigger["keys"] and task["state"] == "reassign" and step.executor_id == task["executor_id"]:
             raise plan.InvalidPlan("请为失效的执行者选择已授权替补")
         confirm |= step.operation != old[key].operation or (
-            step.operation == "challenge" and step.executor_id != old[key].executor_id
+            step.operation == "challenge" and step.executor_id != task["executor_id"]
         )
         if (
-            _signature(step) != _signature(old[key])
+            _signature(step) != _signature(live_step)
             or task["executor_id"] != step.executor_id
             or task["operation"] != step.operation
             or sorted(task["source_ids"]) != sorted(step.source_ids)
@@ -360,7 +391,17 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
     questions.close(tx, affected)
     for task in sorted((tasks[k] for k in impact.redo | impact.retire), key=lambda t: t["id"]):
         _cancel(tx, task)
-    key = plan.store(tx, goal, change.steps, change.call_id, change.reason, expected_plan_id)
+    # The lease fingerprint and dispatch guard use ordered arrays even though
+    # classification treats the source and check sets as unordered.
+    steps = tuple(
+        s.model_copy(
+            update={"source_ids": tuple(tasks[s.key]["source_ids"]), "check_ids": tuple(tasks[s.key]["check_ids"])}
+        )
+        if s.key in impact.keep
+        else s
+        for s in change.steps
+    )
+    key = plan.store(tx, goal, steps, change.call_id, change.reason, expected_plan_id)
     tx.execute(
         """INSERT INTO goal_plan_changes(plan_id,trigger_id,keep,redo,add_keys,retire,check_ids,estimated_calls)
                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -401,6 +442,8 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
 
 
 def _call(tx, goal, agent, trigger, attempt):
+    require_origins(tx, goal.baseline_id, trigger["task_id"])
+    tasks = _tasks(tx, trigger["plan_id"])
     inputs = {
         "goal": goal.goal,
         "checks": list(goal.checks),
@@ -408,7 +451,10 @@ def _call(tx, goal, agent, trigger, attempt):
         "reason": trigger["reason"],
         "keys": trigger["keys"],
         "source_id": str(trigger["source_id"]) if trigger["source_id"] else None,
-        "steps": [s.model_dump(mode="json") for s in plan.steps(tx, trigger["plan_id"])],
+        "steps": [
+            s.model_dump(mode="json") | {"executor_id": str(tasks[s.key]["executor_id"])}
+            for s in plan.steps(tx, trigger["plan_id"])
+        ],
         "candidates": {op: [str(c.actor_id) for c in plan.candidates(tx, goal, op)] for op in plan.ROLES},
         "correcting": bool(attempt),
     }

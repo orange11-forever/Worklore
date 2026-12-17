@@ -53,6 +53,123 @@ def test_page_limit_changes_only_affected_nodes(case):
     assert not s.one("SELECT 1 FROM goal_triggers WHERE state='pending'")
 
 
+def test_kept_source_permutation_preserves_lease(case):
+    from tests.test_goal_dispatch import take
+
+    s = planned(case)
+    with s.tx() as tx:
+        lease = take(tx, s, "inspect_ui")
+    steps = [step.model_dump(mode="json") for step in s.steps]
+    assert len(steps[0]["source_ids"]) > 1
+    steps[0]["source_ids"].reverse()
+    change = propose(s, steps=steps)
+    with s.tx() as tx:
+        replan.apply(tx, change, s.plan_id)
+        assert handoff.live_task(tx, lease)
+
+
+@pytest.mark.parametrize("during", [False, True])
+def test_manual_assignment_wins(case, during):
+    from worklore.tasks import control
+
+    s = planned(case)
+    task = current(s)["inspect_ui"]
+
+    def move():
+        with s.tx() as tx:
+            control.reassign(tx, s.owner, task["id"], s.agent.id, s.owner.id, "人工改派")
+
+    if not during:
+        move()
+
+    def echo(call):
+        if during:
+            move()
+        else:
+            assert next(step for step in call.inputs["steps"] if step["key"] == "inspect_ui")[
+                "executor_id"
+            ] == str(s.agent.id)
+        return {"steps": call.inputs["steps"], "reason": "补查", "check_ids": [1], "estimated_calls": 3}
+
+    s.answers["goal_replan"] = echo
+    change = replan.propose(s.tx, s, s.plan_id, trigger(s))
+    with s.tx() as tx:
+        if during:
+            with pytest.raises(HTTPException):
+                replan.apply(tx, change, s.plan_id)
+        else:
+            replan.apply(tx, change, s.plan_id)
+    assert current(s)["inspect_ui"]["executor_id"] == s.agent.id
+
+
+@pytest.mark.parametrize("when", ["before", "during", "after"])
+def test_revoked_peer_not_sent_to_replanner(case, when):
+    from tests.test_goal_dispatch import configure_work, finding
+    from tests.test_goal_questions import ask, reply_task
+    from worklore.goals.questions import Reply, answer
+    from worklore.worker import run_once
+
+    s = configure_work(planned(case))
+    qid, _, gap = ask(s, "inspect_query", "engineering")
+    lease = reply_task(s)
+    with s.tx() as tx:
+        reply = Reply(
+            conclusion="同伴专属内容",
+            refs=gap.refs,
+            unresolved=[],
+            spans=[{"id": gap.refs[0], "first": 1, "last": 1}],
+        )
+        assert answer(tx, lease, qid, reply) == "resolved"
+    s.answers["goal_challenge"] = lambda call: (
+        finding(call) | {"summary": "同伴专属内容", "verdict": "returned", "rework_keys": ["summary"]}
+    )
+    for _ in range(4):
+        assert run_once(s.tx, s)
+    assert s.one("SELECT reason FROM goal_triggers")["reason"] == "同伴专属内容"
+
+    def revoke():
+        with s.tx() as tx:
+            tx.execute("UPDATE actors SET enabled=false WHERE id=%s", (s.actors["engineering"].id,))
+            assert not history.timeline(tx, s.owner, s.brief)
+
+    def echo(call):
+        if when == "during":
+            revoke()
+        return {"steps": call.inputs["steps"], "reason": "补查", "check_ids": [1], "estimated_calls": 2}
+
+    s.answers["goal_replan"] = echo
+    if when == "before":
+        revoke()
+    assert run_once(s.tx, s)
+    assert len([c for c in s.calls if c.role == "goal_replan"]) == int(when != "before")
+    assert s.one("SELECT reserved,auto_changes FROM goal_usage") == {
+        "reserved": 0,
+        "auto_changes": int(when == "after"),
+    }
+    if when == "after":
+        task = current(s)["summary"]["id"]
+        with s.tx() as tx:
+            assert replan.context(tx, task)[0]["reason"] == "同伴专属内容"
+        revoke()
+        with s.tx() as tx, pytest.raises(HTTPException):
+            replan.context(tx, task)
+
+
+def test_retired_key_cannot_return_as_another_operation(case):
+    s = planned(case)
+    steps = [step.model_dump(mode="json") for step in s.steps]
+    steps.pop(0)
+    steps[1]["requires"] = ["inspect_query"]
+    change = propose(s, steps=steps)
+    with s.tx() as tx:
+        replan.apply(tx, change, s.plan_id)
+    steps.append(steps[1] | {"key": "inspect_ui"})
+    steps[2]["requires"].append("inspect_ui")
+    change = propose(s, fact="还有一条证据", steps=steps)
+    with s.tx() as tx:
+        assert replan.classify(tx, change.parent_id, change).needs_confirmation
+
+
 def test_two_revisions_have_one_winner(case):
     s = planned(case)
     assert trigger(s) == trigger(s)

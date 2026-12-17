@@ -23,12 +23,14 @@ def timeline(tx: Tx, actor: Actor, brief_id: UUID) -> list[dict]:
     baseline = row["id"]
     try:
         goal = load_goal(tx, actor, baseline, strict_agents=False)
-        from .questions import context
+        from .dispatch import require_provenance
 
         for item in tx.execute(
-            "SELECT DISTINCT task_id FROM goal_questions WHERE baseline_id=%s AND status='resolved'", (baseline,)
+            """SELECT task_id FROM goal_questions WHERE baseline_id=%s AND status='resolved'
+               UNION SELECT task_id FROM goal_triggers WHERE baseline_id=%s AND state!='closed'""",
+            (baseline, baseline),
         ).fetchall():
-            context(tx, item["task_id"])
+            require_provenance(tx, item["task_id"])
     except HTTPException:
         return []
     names = {"instruction": "需求原文", "share": "项目分享"}
