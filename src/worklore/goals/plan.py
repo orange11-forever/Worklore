@@ -16,7 +16,7 @@ from .scope import digest, unavailable
 from .service import evidence_stamp
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")]
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")]
 ROLES = {"investigate": ("engineering", "testing", "coordinator"),
          "synthesize": ("coordinator",), "challenge": ("testing",)}
 

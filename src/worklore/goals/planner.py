@@ -33,6 +33,8 @@ def _call(tx, goal, owner, correction):
             raise HTTPException(409, f"缺少具备项目读取权限的{role}智能体")
         pools[operation] = [{"actor_id": str(c.actor_id), "capabilities": list(c.capabilities),
                              "workload": c.workload, "source_ids": list(map(str, c.source_ids))} for c in pool]
+    if not any(a["actor_id"] != b["actor_id"] for a in pools["synthesize"] for b in pools["challenge"]):
+        raise HTTPException(409, "缺少能独立核对协调者汇总结果的测试智能体")
     inputs = {"goal": goal.goal, "checks": list(goal.checks), "index": _index(tx, goal.refs),
               "candidates": pools, "responsible_id": str(owner.id), "correction": correction}
     prompt = ("根据目标、资料索引、能力与负担安排只读工作。每个验收项都要有调查、汇总、独立核对的依赖路径。"
@@ -53,14 +55,20 @@ def propose(transaction: Callable, model: ModelPort, write: WriteRequest, baseli
         if check_session and check_session(tx) != actor:
             raise HTTPException(409, "会话已变更")
         goal = load_goal(tx, actor, baseline_id)
-        project_scope(tx, actor.org_id, actor.id, goal.project_id, "manage_members")
+        project = project_scope(tx, actor.org_id, actor.id, goal.project_id, "manage_members")
         service._require_preview(tx, write, goal.project_id)
         brief = service.brief_row(tx, actor, goal.brief_id)
+        if saved := command.replay(tx):
+            return goal, saved
         expect_version(brief["version"], write.expected_version)
-        command.replay(tx)
-        current = tx.execute("SELECT id FROM goal_plans WHERE baseline_id=%s AND is_current FOR UPDATE",
+        if not project["tool_call_limit"]:
+            raise HTTPException(409, "本项目已暂停工具调用，请联系项目负责人")
+        current = tx.execute("SELECT id,version FROM goal_plans WHERE baseline_id=%s AND is_current FOR UPDATE",
                              (baseline_id,)).fetchone()
-        return goal, current
+        if current:
+            command.record(tx, current["id"], current["version"], {"scope": goal.scope_digest})
+            return goal, current["id"]
+        return goal, None
 
     correction = None
     for attempt in range(2):
@@ -68,7 +76,7 @@ def propose(transaction: Callable, model: ModelPort, write: WriteRequest, baseli
         with transaction() as tx:
             goal, current = check(tx)
             if current:
-                return current["id"]
+                return current
             agent, call = _call(tx, goal, actor, correction)
             if not service.reserve_model(tx, goal.brief_id, op):
                 raise HTTPException(409, "请求已受理或本目标的模型调用额度已用完")
@@ -101,9 +109,11 @@ def propose(transaction: Callable, model: ModelPort, write: WriteRequest, baseli
             log_id = log_call(tx, agent, goal.project_id, call, result, reason=reason, simulated=model.simulated)
             service.finish_model(tx, goal.brief_id, op, log_id)
             if not failure and current:
-                return current["id"]
+                return current
             if not reason:
                 plan_id = plan.store(tx, goal, proposal.steps, log_id, "按确认的验收项和项目资料分工")
+                from .dispatch import activate
+                activate(tx, plan_id)
                 command.record(tx, plan_id, 1, {"scope": goal.scope_digest})
                 return plan_id
         if failure:
