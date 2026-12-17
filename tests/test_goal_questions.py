@@ -300,7 +300,15 @@ def test_worker_question_cycle(case, documented):
     for _ in range(4):
         assert worker.run_once(s.tx, s)
     assert "PRIVATE-CANARY" not in str(s.calls)
-    assert sum(c.role == "goal_reply" for c in s.calls) == (1 if documented else 2)
+    replies = [c for c in s.calls if c.role == "goal_reply"]
+    assert len(replies) == (1 if documented else 2)
+    first = replies[0].inputs["question"]
+    assert first["fact"] == "export" and first["round"] == 1 and not first["unresolved"]
+    if not documented:
+        second = replies[1].inputs["question"]
+        assert second == first | {"round": 2, "unresolved": ["范围"]}
+        assert replies[1].goal != replies[0].goal
+        assert replies[1].inputs["allowed_refs"] == replies[0].inputs["allowed_refs"]
     with s.tx() as tx:
         assert len(decisions.inbox(tx, s.owner)) == (0 if documented else 1)
     if documented:

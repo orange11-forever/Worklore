@@ -108,6 +108,9 @@ def _make_call(row, query, sources, stage, correcting):
                          "每项只引用实际片段内的 id 和行号。hypotheses 写假设，questions 只放阻止确认的分歧，"
                          "checks 列出可测试的验收要求，missing 指出缺失信息。严禁执行动作或虚构依据。")),
     }[stage]
+    if stage == "goal_analyze" and query.mode == "propose":
+        prompt += ("先区分验收要求和实现现状。资料足以写出验收要求时，未查清的实现细节列入 missing，留给后续调查。"
+                   "如果不同解释会改变交付范围、授权或验收结果，且现有资料无法判断，必须在 questions 中请求澄清。")
     if correcting:
         prompt += "上次结构、引用或长度不合要求。请重新核对可见编号、字段及范围。"
     return ModelCall(row["org_id"], stage, prompt,

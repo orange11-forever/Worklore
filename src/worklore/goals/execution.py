@@ -129,8 +129,13 @@ def _request(tx, task, job, correction):
         refs.append(str(job["internal_id"]))
         body["question"] = questions.reply_context(tx, task)
         prompt = ("只回答这项求证。refs 必须从 allowed_refs 逐字复制。每个 id 都要在 spans 中给出所见原文的 id、first 和 last。"
-                  "没有明确证据就填写 unresolved，不要从常见做法猜测。"
+                  "围绕 question.fact 与对应的验收项，分别说明资料要求和当前实现。"
+                  "证据已回答该事实时，unresolved 为空数组，其他待测风险写入 conclusion。"
+                  "若该事实缺少明确证据，必须填写 unresolved，不要从常见做法猜测。"
                   "如果材料冲突，conflict 为 true。不得申请额外权限。")
+        if body["question"]["round"] == 2:
+            prompt += ("这是最后一轮。对照原文复查 question.unresolved 中仍影响该事实的分歧，"
+                       "不要扩展问题，也不要把上轮意见当成证据。仍无依据时明确指出需要人决定的内容。")
     else:
         schema = Finding
         step = dispatch.current_step(tx, task["id"])
@@ -153,6 +158,8 @@ def _request(tx, task, job, correction):
                     "不能用 input_refs 中的基线、上游产物、问题或答复编号代替原文引用。"
                     "check_ids 必须原样复制 expected_check_ids 中的整数。需要求证时先按目标约定问同伴，有 answers 则参考答复，"
                     "answers 包含本任务和上游的有效答复。不要重复询问已解决的问题，已声明待查的事实保留为风险。"
+                    "区分验收要求与当前实现。已有明确约定而实现可能不满足时，写明差距、未知项和验证建议。"
+                    "只有缺失事实会改变验收判断或妨碍本次结论时才求证。一次只问一个事实，避免附带其他实现问题。"
                     "需要求证时 verdict 设为 needs_evidence，gaps 只填一项，fact 为简短的缺失事实编号，"
                     "candidates 从 peers 逐字复制，注明影响和已查的 refs。除非请求原分享者澄清已有分享，"
                     "share_ref 必须省略或为 null。仅独立核对者退回时填写 rework_keys。")
