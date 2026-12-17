@@ -21,6 +21,9 @@ from .planner import Proposal
 from .scope import digest, load_goal, unavailable
 
 
+_STALE_PLAN = "原计划已更新，请在新计划中复核此依据"
+
+
 class Revision(Proposal):
     reason: plan.Text
     check_ids: tuple[StrictInt, ...] = Field(min_length=1)
@@ -289,7 +292,7 @@ def classify(tx: Tx, plan_id: UUID, change: PlanChange) -> Impact:
         raise plan.InvalidPlan("影响验收项不完整")
     expanded = any(
         not set(s.source_ids) <= {ref.id for ref in goal.refs}
-        or s.responsible_id != owner.id
+        or s.responsible_id != (tasks[s.key]["responsible_id"] if s.key in tasks else owner.id)
         or (s.executor_id not in goal.agents and s.executor_id not in {o.executor_id for o in old.values()})
         for s in change.steps
     )
@@ -306,7 +309,6 @@ def classify(tx: Tx, plan_id: UUID, change: PlanChange) -> Impact:
     confirm = change.needs_confirmation or expanded or any(old[k].operation == "challenge" for k in retired)
     confirm |= any(tasks[k]["executor_id"] != old[k].executor_id for k in retired)
     for key, step in new.items():
-        confirm |= step.responsible_id != owner.id
         if key in added:
             # Compare against *all* generations, including already retired aliases.
             confirm |= bool(
@@ -370,7 +372,10 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
     returned = tx.execute(
         "SELECT 1 FROM goal_findings WHERE task_id=%s AND verdict='returned'", (trigger["task_id"],)
     ).fetchone()
-    if impact.needs_confirmation:
+    affected = sorted(tasks[k]["id"] for k in impact.redo | impact.retire)
+    if questions.scope_pending(tx, affected):
+        reason = "任务范围有变化，请重新确认目标"
+    elif impact.needs_confirmation:
         reason = "范围、人员或成果边界有变化，请重新确认目标"
     elif usage["auto_changes"] >= 3 or usage["remaining"] < max(
         change.estimated_calls, len(impact.redo | impact.add)
@@ -388,7 +393,6 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
         raise HTTPException(409, reason)
     if not handoff.complete(tx, change.lease, change.trigger_id):
         raise HTTPException(409, "调整租约失效")
-    affected = sorted(tasks[k]["id"] for k in impact.redo | impact.retire)
     questions.close(tx, affected)
     for task in sorted((tasks[k] for k in impact.redo | impact.retire), key=lambda t: t["id"]):
         _cancel(tx, task)
@@ -423,6 +427,13 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
     )
     tx.execute("UPDATE goal_usage SET auto_changes=auto_changes+1 WHERE brief_id=%s", (goal.brief_id,))
     tx.execute("UPDATE goal_triggers SET state='applied' WHERE id=%s", (trigger["id"],))
+    # Only a successful replay of the same evidence resolves a displaced trigger.
+    tx.execute(
+        """UPDATE goal_triggers SET state='closed'
+           WHERE baseline_id=%s AND fingerprint=%s AND plan_id<>%s
+             AND state='blocked' AND block_reason=%s""",
+        (goal.baseline_id, trigger["fingerprint"], expected_plan_id, _STALE_PLAN),
+    )
     dispatch.activate(
         tx, key, keep={k: tasks[k]["id"] for k in impact.keep}, redo={k: tasks[k]["id"] for k in impact.redo}
     )
@@ -442,7 +453,7 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
         ).fetchone()
         if stale:
             _cancel(tx, handoff.locked(tx, stale["task_id"]))
-        _block(tx, prior["id"], "原计划已更新，请在新计划中复核此依据")
+        _block(tx, prior["id"], _STALE_PLAN)
     return key
 
 

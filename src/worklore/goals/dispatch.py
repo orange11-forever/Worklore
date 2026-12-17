@@ -263,7 +263,7 @@ def close_baseline(tx, baseline_id):
         """SELECT id FROM tasks WHERE baseline_id=%s AND kind='goal_step'
            AND state NOT IN ('done','cancelled') ORDER BY id FOR UPDATE""", (baseline_id,),
     ).fetchall()
-    questions.close(tx, [r["id"] for r in jobs])
+    questions.close(tx, [r["id"] for r in jobs], superseded_baseline=baseline_id)
     replan.close(tx, baseline_id)
     for row in jobs:
         task = handoff.locked(tx, row["id"])

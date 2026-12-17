@@ -52,6 +52,8 @@ def intervene(tx, write, brief_id, task_id, action, reason, executor_id=None):
     if command.replay(tx):
         return
     expect_version(task["version"], write.expected_version)
+    if action in ("resume", "reassign") and questions.scope_pending(tx, [task_id]):
+        raise HTTPException(409, "任务范围有变化，请重新确认目标")
     if action == "reassign":
         if not executor_id or executor_id == task["executor_id"]:
             raise HTTPException(422, "请选择另一名已获批准的智能体")

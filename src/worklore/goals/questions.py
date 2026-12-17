@@ -292,7 +292,17 @@ def input_ids(tx, task_id):
     return tuple(UUID(item["id"]) for item in context(tx, task_id))
 
 
-def close(tx, task_ids):
+def scope_pending(tx, task_ids):
+    return bool(tx.execute(
+        "SELECT 1 FROM goal_questions WHERE task_id=ANY(%s) AND status='change_scope' LIMIT 1",
+        (task_ids,)).fetchone())
+
+
+def close(tx, task_ids, *, superseded_baseline=None):
+    # A scope decision outlives reassignment and cancellation of its task.
+    if superseded_baseline is not None:
+        tx.execute("""UPDATE goal_questions SET status='closed',version=version+1
+                      WHERE baseline_id=%s AND status='change_scope'""", (superseded_baseline,))
     if not task_ids:
         return
     jobs = tx.execute(
@@ -303,4 +313,4 @@ def close(tx, task_ids):
     for job in jobs:
         handoff.stop(tx, job, "cancelled", job["responsible_id"], "原任务已更换")
     tx.execute("""UPDATE goal_questions SET status='closed',version=version+1
-                  WHERE task_id=ANY(%s) AND status IN ('peer','needs_human','change_scope')""", (task_ids,))
+                  WHERE task_id=ANY(%s) AND status IN ('peer','needs_human')""", (task_ids,))
