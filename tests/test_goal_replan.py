@@ -155,6 +155,41 @@ def test_revoked_peer_not_sent_to_replanner(case, when):
             replan.context(tx, task)
 
 
+def test_kept_step_does_not_forward_revoked_peer_reason(case):
+    from tests.test_goal_questions import ask, reply_task
+    from worklore.goals import dispatch, execution
+    from worklore.goals.questions import Reply, answer
+    from worklore.tasks import control
+
+    s = planned(case)
+    sibling = current(s)["inspect_ui"]
+    with s.tx() as tx:
+        control.reassign(tx, s.owner, sibling["id"], s.agent.id, s.owner.id, "保留独立调查")
+    qid, _, gap = ask(s, "inspect_query", "engineering")
+    lease = reply_task(s)
+    private = "仅属于查询调查的同伴证据"
+    with s.tx() as tx:
+        reply = Reply(
+            conclusion=private, refs=gap.refs, unresolved=[], spans=[{"id": gap.refs[0], "first": 1, "last": 1}]
+        )
+        assert answer(tx, lease, qid, reply) == "resolved"
+
+    def quote(call):
+        steps = [step | {"reason": call.inputs["reason"]} for step in call.inputs["steps"]]
+        return {"steps": steps, "reason": "补查", "check_ids": [1], "estimated_calls": 3}
+
+    s.answers["goal_replan"] = quote
+    change = replan.propose(s.tx, s, s.plan_id, trigger(s, reason=private))
+    with s.tx() as tx:
+        replan.apply(tx, change, s.plan_id)
+        tx.execute("UPDATE actors SET enabled=false WHERE id=%s", (s.actors["engineering"].id,))
+        task = handoff.locked(tx, sibling["id"])
+        dispatch.require_step(tx, task)
+        call, _ = execution._request(tx, task, dispatch.execution(tx, task["id"]), False)
+        assert private not in str(call.inputs)
+        assert call.inputs["reason"] == s.steps[0].reason
+
+
 def test_retired_key_cannot_return_as_another_operation(case):
     s = planned(case)
     steps = [step.model_dump(mode="json") for step in s.steps]

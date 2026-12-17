@@ -246,7 +246,8 @@ def _tasks(tx, plan_id):
     return {
         r["key"]: r
         for r in tx.execute(
-            """SELECT s.key,t.*,p.tool_call_limit AS project_limit,e.input_digest,e.source_ids,e.check_ids,e.operation
+            """SELECT s.key,s.reason AS assignment_reason,t.*,p.tool_call_limit AS project_limit,
+                      e.input_digest,e.source_ids,e.check_ids,e.operation
            FROM goal_steps s JOIN tasks t ON t.id=s.task_id JOIN projects p ON p.id=t.project_id
            JOIN goal_executions e ON e.task_id=t.id WHERE s.plan_id=%s ORDER BY t.id FOR UPDATE OF t""",
             (plan_id,),
@@ -391,11 +392,15 @@ def apply(tx: Tx, change: PlanChange, expected_plan_id: UUID) -> UUID:
     questions.close(tx, affected)
     for task in sorted((tasks[k] for k in impact.redo | impact.retire), key=lambda t: t["id"]):
         _cancel(tx, task)
-    # The lease fingerprint and dispatch guard use ordered arrays even though
-    # classification treats the source and check sets as unordered.
+    # Keep the original assignment text as well as the lease's ordered inputs.
+    # A proposed reason may quote evidence outside this retained task's ancestry.
     steps = tuple(
         s.model_copy(
-            update={"source_ids": tuple(tasks[s.key]["source_ids"]), "check_ids": tuple(tasks[s.key]["check_ids"])}
+            update={
+                "source_ids": tuple(tasks[s.key]["source_ids"]),
+                "check_ids": tuple(tasks[s.key]["check_ids"]),
+                "reason": tasks[s.key]["assignment_reason"],
+            }
         )
         if s.key in impact.keep
         else s
