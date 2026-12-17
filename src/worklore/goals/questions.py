@@ -60,16 +60,30 @@ def _cycle(tx, baseline, requester, target):
             SELECT %s::uuid UNION
             SELECT r.executor_id FROM chain c JOIN goal_questions q ON c.actor=q.requester_id
             JOIN goal_replies r ON r.question_id=q.id
-            WHERE q.baseline_id=%s AND q.status='peer' AND r.reply IS NULL
+            JOIN tasks t ON t.id=r.task_id
+            WHERE q.baseline_id=%s AND q.status='peer' AND r.reply IS NULL AND t.state!='cancelled'
         ) SELECT 1 FROM chain WHERE actor=%s""", (target, baseline, requester),
     ).fetchone() is not None
+
+
+def _reviewers(tx, task_id):
+    """A peer contributes to the work all downstream verifiers must judge."""
+    return {row["actor_id"] for row in tx.execute(
+        """WITH RECURSIVE downstream(plan_id,key) AS (
+               SELECT s.plan_id,s.key FROM goal_steps s JOIN goal_plans p ON p.id=s.plan_id
+               WHERE s.task_id=%s AND p.is_current
+               UNION
+               SELECT e.plan_id,e.step_key FROM downstream d JOIN goal_edges e
+                 ON e.plan_id=d.plan_id AND e.requires_key=d.key
+           ) SELECT a.actor_id FROM downstream d JOIN goal_steps s USING(plan_id,key)
+             JOIN task_assignees a ON a.task_id=s.task_id WHERE s.operation='challenge'""", (task_id,))}
 
 
 def _schedule(tx, goal, task, qid, gap, sources, turn):
     from .dispatch import create_internal
 
     pool = {a.actor_id for a in candidates(tx, goal, "investigate")
-            if set(sources) <= set(a.source_ids)}
+            if set(sources) <= set(a.source_ids)} - _reviewers(tx, task["id"])
     for target in gap.candidates:
         if target not in pool or _cycle(tx, goal.baseline_id, task["executor_id"], target):
             continue
@@ -88,15 +102,17 @@ def ask(tx: Tx, lease: handoff.Lease, gap: Gap) -> UUID:
     lock_organization(tx, lease.org_id)
     fingerprint = digest(sorted(set(gap.refs)))
     existing = tx.execute(
-        """SELECT q.* FROM goal_questions q JOIN tasks t ON t.id=q.task_id
-           WHERE t.org_id=%s AND q.task_id=%s AND q.requester_id=%s
-           AND q.check_id=%s AND q.fact=%s AND q.source_digest=%s""",
-        (lease.org_id, lease.task_id, lease.executor_id, gap.check_id, gap.fact, fingerprint),
+        """SELECT q.*,d.question_id AS decision,d.choice FROM goal_questions q
+           JOIN tasks t ON t.id=q.task_id AND t.baseline_id=q.baseline_id
+           LEFT JOIN goal_decisions d ON d.question_id=q.id
+           WHERE t.org_id=%s AND q.task_id=%s AND q.check_id=%s AND q.fact=%s AND q.source_digest=%s""",
+        (lease.org_id, lease.task_id, gap.check_id, gap.fact, fingerprint),
     ).fetchone()
-    if existing and existing["epoch"] == lease.epoch and existing["status"] != "closed":
+    if (existing and existing["requester_id"] == lease.executor_id
+            and existing["epoch"] == lease.epoch and existing["status"] != "closed"):
         return existing["id"]
     task = handoff.live_task(tx, lease)
-    if not task or existing or waiting(tx, lease.task_id):
+    if not task or (existing and (existing["status"] != "closed" or existing["choice"])) or waiting(tx, lease.task_id):
         raise HTTPException(409, "求证已处理或任务已变化")
     goal = dispatch.authorized_goal(tx, task)
     step = tx.execute(
@@ -106,18 +122,30 @@ def ask(tx: Tx, lease: handoff.Lease, gap: Gap) -> UUID:
             or len(set(gap.refs)) != len(gap.refs)
             or gap.share_ref and gap.share_ref not in gap.refs):
         raise HTTPException(422, "求证超出了本次调查范围")
-    qid = tx.execute(
-        """INSERT INTO goal_questions(baseline_id,task_id,requester_id,epoch,check_id,fact,
-                                      source_digest,gap,status)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'peer') RETURNING id""",
-        (goal.baseline_id, lease.task_id, lease.executor_id, lease.epoch, gap.check_id, gap.fact,
-         fingerprint, Jsonb(gap.model_dump(mode="json"))),
-    ).fetchone()["id"]
+    payload = Jsonb(gap.model_dump(mode="json"))
+    turn = 1
+    if existing:
+        # Reassignment keeps the task id. Fence old forms/leases and charge even
+        # cancelled rounds against the same two-round allowance.
+        qid = existing["id"]
+        tx.execute("""UPDATE goal_questions SET requester_id=%s,epoch=%s,gap=%s,
+                      status='peer',version=version+1 WHERE id=%s""", (lease.executor_id, lease.epoch, payload, qid))
+        turn = tx.execute("SELECT coalesce(max(round),0)+1 AS n FROM goal_replies WHERE question_id=%s",
+                          (qid,)).fetchone()["n"]
+    else:
+        qid = tx.execute(
+            """INSERT INTO goal_questions(baseline_id,task_id,requester_id,epoch,check_id,fact,
+                                          source_digest,gap,status)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'peer') RETURNING id""",
+            (goal.baseline_id, lease.task_id, lease.executor_id, lease.epoch, gap.check_id, gap.fact,
+             fingerprint, payload),
+        ).fetchone()["id"]
     handoff.finish_run(tx, task, "waiting")
     tx.execute("""UPDATE tasks SET state='waiting',version=version+1,lease_expires_at=NULL,
                   reason='等待求证',stop_code=NULL WHERE id=%s""", (lease.task_id,))
     events.record(tx, lease.task_id, "waiting", lease.executor_id, "等待求证")
-    if gap.share_ref or not _schedule(tx, goal, task, qid, gap, step["source_ids"], 1):
+    if (gap.share_ref or turn > 2 or (existing and existing["decision"])
+            or not _schedule(tx, goal, task, qid, gap, step["source_ids"], turn)):
         decisions.escalate(tx, goal, qid, gap)
     return qid
 
@@ -139,14 +167,16 @@ def _pending(tx, task):
            JOIN goal_steps s ON s.plan_id=p.id AND s.task_id=t.id
            WHERE r.task_id=%s AND r.executor_id=%s AND q.baseline_id=%s AND t.org_id=%s
              AND t.state IN ('waiting','paused') AND q.status='peer' AND r.reply IS NULL AND e.operation='reply'
-             AND e.baseline_id=q.baseline_id AND e.check_ids=ARRAY[q.check_id]""",
+             AND e.baseline_id=q.baseline_id AND e.check_ids=ARRAY[q.check_id]
+             AND r.round=(SELECT max(round) FROM goal_replies WHERE question_id=q.id)""",
         (task["id"], task["executor_id"], task["baseline_id"], task["org_id"]),
     ).fetchone()
     if not row:
         raise unavailable()
     actor = Actor(row["requester_id"], task["org_id"], "org_agent", None)
     goal = load_goal(tx, actor, row["baseline_id"], strict_agents=False)
-    if actor.id not in goal.agents or task["executor_id"] not in goal.agents:
+    if (actor.id not in goal.agents or task["executor_id"] not in goal.agents
+            or task["executor_id"] in _reviewers(tx, row["task_id"])):
         raise unavailable()
     return row, goal
 
@@ -164,7 +194,8 @@ def unavailable_reply(tx, task_id):
            JOIN tasks t ON t.id=q.task_id AND t.executor_id=q.requester_id
            JOIN goal_plans p ON p.baseline_id=q.baseline_id AND p.is_current
            JOIN goal_steps s ON s.plan_id=p.id AND s.task_id=t.id
-           WHERE r.task_id=%s AND r.reply IS NULL AND q.status='peer' AND t.state IN ('waiting','paused')""",
+           WHERE r.task_id=%s AND r.reply IS NULL AND q.status='peer' AND t.state IN ('waiting','paused')
+             AND r.round=(SELECT max(round) FROM goal_replies WHERE question_id=q.id)""",
         (task_id,)).fetchone()
     if not row:
         return
@@ -180,10 +211,12 @@ def unavailable_reply(tx, task_id):
 def reply_context(tx, task):
     row, goal = _pending(tx, task)
     gap = row["gap"]
-    previous = tx.execute("SELECT reply FROM goal_replies WHERE question_id=%s AND round=1 "
-                          "AND executor_id=ANY(%s)", (row["id"], list(goal.agents))).fetchone()
+    previous = tx.execute(
+        """SELECT r.reply FROM goal_replies r JOIN task_runs run ON run.task_id=%s AND run.epoch=%s
+           WHERE r.question_id=%s AND r.round=1 AND r.executor_id=ANY(%s) AND r.answered_at>=run.started_at""",
+        (row["task_id"], row["epoch"], row["id"], list(goal.agents))).fetchone()
     return {k: gap[k] for k in ("question", "check_id", "impact", "fact", "refs")} | {
-        "round": row["round"], "unresolved": previous["reply"]["unresolved"] if previous and previous["reply"] else []}
+        "round": row["round"], "unresolved": previous["reply"]["unresolved"] if previous else []}
 
 
 def answer(tx: Tx, lease: handoff.Lease, question_id: UUID, reply: Reply) -> str:
@@ -210,7 +243,8 @@ def answer(tx: Tx, lease: handoff.Lease, question_id: UUID, reply: Reply) -> str
         return "stale"
     tx.execute("UPDATE goal_replies SET reply=%s,answered_at=clock_timestamp() WHERE id=%s",
                (Jsonb(reply.model_dump(mode="json")), row["reply_id"]))
-    if reply.refs and not reply.unresolved and not reply.conflict:
+    covered = {span.id for span in reply.spans}
+    if reply.refs and set(reply.refs) == covered and not reply.unresolved and not reply.conflict:
         tx.execute("UPDATE goal_questions SET status='resolved',version=version+1 WHERE id=%s", (question_id,))
         dispatch.wake(tx, row["task_id"])
         return "resolved"

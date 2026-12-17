@@ -5,7 +5,7 @@ from fastapi import HTTPException
 
 from tests.goal_case import planned, preview
 from worklore import worker
-from worklore.goals import decisions, questions
+from worklore.goals import decisions, operations, questions
 from worklore.goals.contracts import WriteRequest
 from worklore.goals.questions import Gap, Reply
 from worklore.tasks import handoff
@@ -59,6 +59,7 @@ def test_peer_evidence_resumes_only_waiter(case):
     lease = reply_task(s)
     with s.tx() as tx:
         assert questions.answer(tx, lease, qid, Reply(conclusion="不含", refs=gap.refs,
+                                                       spans=[{"id": gap.refs[0], "first": 1, "last": 1}],
                                                        unresolved=[])) == "resolved"
         assert not decisions.inbox(tx, s.owner)
         assert questions.context(tx, waiter.task_id)[0]["conclusion"] == "不含"
@@ -75,6 +76,67 @@ def test_no_privilege_in_question(case):
         assert not decisions.for_goal(tx, s.peer, s.baseline_id)
         assert len(decisions.inbox(tx, s.owner)) == 1
     assert "PRIVATE-CANARY" not in s.get(s.goal_path).text
+    assert state(s, waiter) == "waiting"
+
+
+def test_reassigned_requester_reuses_round_limit_not_old_answers(case):
+    s = planned(case)
+    qid, waiter, gap = ask(s)
+    original = reply_task(s)
+    for target, peer in (("coordinator", "engineering"), ("engineering", "coordinator")):
+        version = s.one("SELECT version FROM tasks WHERE id=%s", (waiter.task_id,))["version"]
+        write = WriteRequest(s.owner, uuid4(), version, preview(s))
+        with s.tx() as tx:
+            operations.intervene(tx, write, s.brief, waiter.task_id, "reassign", "重新安排", s.actors[target].id)
+        next_id, waiter, _ = ask(s, target=peer)
+        assert next_id == qid
+        with s.tx() as tx:
+            assert questions.answer(tx, original, qid, Reply(
+                conclusion="旧结果", refs=gap.refs, unresolved=[],
+                spans=[{"id": gap.refs[0], "first": 1, "last": 1}])) == "stale"
+            questions.unavailable_reply(tx, original.task_id)
+            assert not questions.context(tx, waiter.task_id)
+            assert len(decisions.inbox(tx, s.owner)) == (1 if target == "engineering" else 0)
+    assert s.one("SELECT count(*) n FROM goal_replies")["n"] == 2
+
+
+def test_reassigned_human_question_fences_original_form(case):
+    s = planned(case)
+    qid, waiter, _ = ask(s, target=None)
+    old_version = s.one("SELECT version FROM goal_questions WHERE id=%s", (qid,))["version"]
+    version = s.one("SELECT version FROM tasks WHERE id=%s", (waiter.task_id,))["version"]
+    write = WriteRequest(s.owner, uuid4(), version, preview(s))
+    with s.tx() as tx:
+        operations.intervene(tx, write, s.brief, waiter.task_id, "reassign", "重新安排", s.actors["coordinator"].id)
+    assert ask(s, target=None)[0] == qid
+    with s.tx() as tx:
+        assert len(decisions.inbox(tx, s.owner)) == 1
+        old = WriteRequest(s.owner, uuid4(), old_version, write.preview)
+        with pytest.raises(HTTPException) as exc:
+            decisions.resolve(tx, old, qid, "clarify", "旧决定")
+        assert exc.value.status_code == 409
+
+
+@pytest.mark.parametrize("key", ["inspect_ui", "inspect_query"])
+def test_downstream_reviewer_cannot_supply_evidence(case, key):
+    s = planned(case)
+    ask(s, key, target="testing")
+    assert not s.one("SELECT 1 FROM goal_replies")
+    with s.tx() as tx:
+        assert len(decisions.inbox(tx, s.owner)) == 1
+
+
+def test_missing_and_partial_spans_are_insufficient(case):
+    s = planned(case)
+    qid, waiter, gap = ask(s)
+    refs = [r.id for r in s.goal.refs]
+    assert len(refs) > 1
+    for expected, spans in (("follow_up", []), ("needs_human", [{"id": gap.refs[0], "first": 1, "last": 1}])):
+        lease = reply_task(s)
+        with s.tx() as tx:
+            assert questions.answer(tx, lease, qid, Reply(
+                conclusion="不含", refs=refs, spans=spans, unresolved=[])) == expected
+            assert not questions.context(tx, waiter.task_id)
     assert state(s, waiter) == "waiting"
 
 
@@ -228,8 +290,10 @@ def test_worker_question_cycle(case, documented):
         return {"summary": "核对导出列", "verdict": "observed", "check_ids": [1], "refs": refs, "gaps": gaps}
 
     def answer(call):
+        ref = call.inputs["sources"][0]["id"]
         return {"conclusion": "按已分享说明" if documented else "资料不足",
-                "refs": [call.inputs["sources"][0]["id"]] if documented else [],
+                "refs": [ref] if documented else [],
+                "spans": [{"id": ref, "first": 1, "last": 1}] if documented else [],
                 "unresolved": [] if documented else ["范围"]}
 
     s.answers.update(goal_investigate=investigate, goal_reply=answer)

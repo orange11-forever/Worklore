@@ -37,7 +37,9 @@ def _recipient(tx, goal, share_ref):
 
 def escalate(tx, goal, qid, gap):
     actor_id, stamp = _recipient(tx, goal, gap.share_ref)
-    tx.execute("INSERT INTO goal_decisions(question_id,actor_id,grant_digest) VALUES (%s,%s,%s)",
+    tx.execute("""INSERT INTO goal_decisions(question_id,actor_id,grant_digest) VALUES (%s,%s,%s)
+                  ON CONFLICT (question_id) DO UPDATE SET actor_id=EXCLUDED.actor_id,
+                  grant_digest=EXCLUDED.grant_digest WHERE goal_decisions.choice IS NULL""",
                (qid, actor_id, stamp))
     tx.execute("UPDATE goal_questions SET status='needs_human',version=version+1 WHERE id=%s", (qid,))
 
@@ -88,8 +90,10 @@ def for_goal(tx: Tx, actor: Actor, baseline_id: UUID) -> list[dict]:
                 row["reason"] = decision_body(tx, goal, row)
             row["sources"] = [r for r in goal.refs if str(r.id) in row["gap"]["refs"]]
             row["replies"] = [r["reply"] for r in tx.execute(
-                """SELECT executor_id,reply FROM goal_replies
-                   WHERE question_id=%s AND reply IS NOT NULL ORDER BY round""", (row["id"],))
+                """SELECT r.executor_id,r.reply FROM goal_replies r
+                   JOIN task_runs run ON run.task_id=%s AND run.epoch=%s
+                   WHERE r.question_id=%s AND r.answered_at>=run.started_at ORDER BY r.round""",
+                (row["task_id"], row["epoch"], row["id"]))
                 if r["executor_id"] in goal.agents]
             for reply in row["replies"]:
                 reply["sources"] = [r for r in goal.refs if str(r.id) in reply["refs"]]
