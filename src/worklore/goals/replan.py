@@ -11,6 +11,7 @@ from worklore.agents.ports import ModelCall, ModelError, ModelPort, log_call
 from worklore.agents.runtime import reserve_call
 from worklore.db import Tx
 from worklore.identity.accounts import Actor
+from worklore.identity.commands import expect_version
 from worklore.identity.session import lock_organization
 from worklore.sources.content import SECRET
 from worklore.tasks import events, handoff
@@ -19,7 +20,6 @@ from . import plan, service
 from .analysis import _index
 from .planner import Proposal
 from .scope import digest, load_goal, unavailable
-
 
 _STALE_PLAN = "原计划已更新，请在新计划中复核此依据"
 
@@ -96,8 +96,6 @@ def _block(tx, trigger, reason, task=None):
 
 
 def enqueue(tx: Tx, task_id: UUID, reason: str, *, keys: tuple[str, ...] = (), source_id: UUID | None = None):
-    from . import dispatch
-
     row = tx.execute(
         """SELECT s.plan_id,s.key FROM goal_steps s JOIN goal_plans p ON p.id=s.plan_id
                       WHERE s.task_id=%s AND p.is_current""",
@@ -105,9 +103,44 @@ def enqueue(tx: Tx, task_id: UUID, reason: str, *, keys: tuple[str, ...] = (), s
     ).fetchone()
     if not row:
         return None
-    goal, owner, agent = _current(tx, row["plan_id"])
-    old = {s.key: s for s in plan.steps(tx, row["plan_id"])}
-    keys = sorted(set(keys or (row["key"],)))
+    return _enqueue(tx, row["plan_id"], task_id, keys or (row["key"],), reason, source_id)
+
+
+def open_triggers(tx, baseline_id):
+    # Show only the latest request for each fact while its older copy awaits a successful review.
+    return tx.execute(
+        """SELECT * FROM (
+             SELECT DISTINCT ON (fingerprint) id,reason,block_reason,state,created_at,
+                    (state='blocked' AND block_reason=%s) AS displaced
+             FROM goal_triggers WHERE baseline_id=%s AND state IN ('blocked','pending')
+             ORDER BY fingerprint,created_at DESC,id
+           ) g ORDER BY created_at""", (_STALE_PLAN, baseline_id),
+    ).fetchall()
+
+
+def review_displaced(tx, baseline_id, trigger_id, version):
+    prior = tx.execute(
+        """SELECT g.*,p.id AS current_id,p.version FROM goal_triggers g
+           JOIN goal_plans p ON p.baseline_id=g.baseline_id AND p.is_current
+           WHERE g.id=%s AND g.baseline_id=%s AND g.plan_id<>p.id
+             AND g.state='blocked' AND g.block_reason=%s""",
+        (trigger_id, baseline_id, _STALE_PLAN),
+    ).fetchone()
+    if not prior:
+        raise unavailable()
+    expect_version(prior["version"], version)
+    # The original review task carries the verdict, repair count and evidence grants.
+    # Only the target graph changes. Never reinterpret this as a new manual source.
+    require_origins(tx, baseline_id, prior["task_id"])
+    return _enqueue(tx, prior["current_id"], prior["task_id"], prior["keys"], prior["reason"], prior["source_id"])
+
+
+def _enqueue(tx, plan_id, task_id, keys, reason, source_id):
+    from . import dispatch
+
+    goal, owner, agent = _current(tx, plan_id)
+    old = {s.key: s for s in plan.steps(tx, plan_id)}
+    keys = sorted(set(keys))
     reason = reason.strip()
     if (
         not reason
@@ -118,7 +151,8 @@ def enqueue(tx: Tx, task_id: UUID, reason: str, *, keys: tuple[str, ...] = (), s
         or (source_id and any(source_id not in old[key].source_ids for key in keys))
     ):
         raise HTTPException(422, "请检查触发依据和节点编号")
-    fingerprint = digest([keys, reason, source_id])
+    # Identical feedback from two different review generations is still two separate verdicts.
+    fingerprint = digest([keys, reason, source_id] if source_id else [keys, reason, None, task_id])
     if source_id:
         seen = tx.execute(
             """SELECT id FROM goal_triggers WHERE baseline_id=%s AND fingerprint=%s
@@ -130,12 +164,12 @@ def enqueue(tx: Tx, task_id: UUID, reason: str, *, keys: tuple[str, ...] = (), s
     inserted = tx.execute(
         """INSERT INTO goal_triggers(baseline_id,plan_id,task_id,source_id,keys,reason,fingerprint)
                             VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
-        (goal.baseline_id, row["plan_id"], task_id, source_id, keys, reason, fingerprint),
+        (goal.baseline_id, plan_id, task_id, source_id, keys, reason, fingerprint),
     ).fetchone()
     if not inserted:
         return tx.execute(
             "SELECT id FROM goal_triggers WHERE baseline_id=%s AND plan_id=%s AND fingerprint=%s",
-            (goal.baseline_id, row["plan_id"], fingerprint),
+            (goal.baseline_id, plan_id, fingerprint),
         ).fetchone()["id"]
     trigger = inserted["id"]
     usage = _usage(tx, goal)

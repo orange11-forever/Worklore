@@ -1,10 +1,12 @@
 from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 
 from tests.goal_case import confirmed, planned, preview
-from tests.test_goal_dispatch import configure_work, node
+from tests.test_goal_dispatch import configure_work, finding, node
 from tests.test_goal_questions import ask
+from tests.test_goal_replan import current, propose
 from worklore import worker
 from worklore.goals import dispatch, planner, replan
 
@@ -108,3 +110,51 @@ def test_two_owners_replan(case, transfer):
     assert s.one("SELECT state FROM goal_triggers")["state"] == ("blocked" if transfer else "applied")
     s.plan_id = s.one("SELECT id FROM goal_plans WHERE is_current")["id"]
     assert all(node(s, k)["responsible_id"] == s.peer.id for k in s.step_keys)
+
+
+@pytest.mark.parametrize("cause", ["returned", "expired"])
+def test_review_displaced_automatic_evidence(case, cause):
+    s = configure(planned(case))
+    if cause == "returned":
+        s.answers["goal_challenge"] = lambda call: finding(call) | {
+            "summary": "核对发现遗漏，退回汇总", "verdict": "returned", "rework_keys": ["summary"],
+        }
+        for _ in range(4):
+            assert worker.run_once(s.tx, s)
+        s.answers["goal_challenge"] = finding
+    else:
+        task = node(s, "inspect_ui")
+        with s.tx() as tx:
+            dispatch.expired(tx, task)
+    prior = s.one("SELECT * FROM goal_triggers WHERE source_id IS NULL")
+    winner = propose(s)
+    with s.tx() as tx:
+        s.plan_id = replan.apply(tx, winner, s.plan_id)
+    path = f"{s.goal_path}/triggers/{prior['id']}/review"
+    assert path in s.get(s.goal_path).text
+    assert path not in s.get(s.goal_path, "chen").text
+    form = {"preview": preview(s), "version": 2, "command_id": str(uuid4())}
+    assert s.post(path, "chen", **form).status_code in (403, 404)
+    assert s.post(path, **(form | {"version": 1})).status_code == 409
+    assert s.post(path, **(form | {"reason": "替换原来的依据"})).status_code == 422
+    for _ in range(2):
+        assert s.post(path, **form).status_code == 303
+    assert path not in s.get(s.goal_path).text
+    assert s.one("SELECT count(*) n FROM goal_triggers WHERE state='pending'")["n"] == 1
+    replay = s.one("SELECT * FROM goal_triggers WHERE state='pending'")
+    for field in ("task_id", "keys", "reason", "fingerprint", "source_id"):
+        assert replay[field] == prior[field]
+    assert replay["plan_id"] == s.plan_id
+    if cause == "expired":
+        s.answers["goal_replan"] = lambda c: {
+            "steps": [dict(step, executor_id=str(s.agent.id)) if step["key"] == "inspect_ui" else step
+                      for step in c.inputs["steps"]],
+            "reason": "换用已授权的替补", "check_ids": [1], "estimated_calls": 4,
+        }
+    for _ in range(10):
+        if not worker.run_once(s.tx, s):
+            break
+    assert s.one("SELECT state FROM goal_triggers WHERE id=%s", (prior["id"],))["state"] == "closed"
+    assert s.one("SELECT auto_changes FROM goal_usage")["auto_changes"] == 2
+    assert current(s)["summary"]["repair_count"] == int(cause == "returned")
+    assert "影响分析已独立核对" in s.get(s.goal_path).text

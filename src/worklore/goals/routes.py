@@ -275,6 +275,12 @@ def register_goal_routes(app: FastAPI, templates):
                                     form.source_id, form.reason)
         return RedirectResponse(f"/goals/{brief_id}#goal-plan", 303)
 
+    @app.post("/goals/{brief_id}/triggers/{trigger_id}/review")
+    def review_evidence(request: Request, brief_id: UUID, trigger_id: UUID, form: Annotated[Submission, Form()]):
+        with app.state.transaction() as tx:
+            operations.review_evidence(tx, write_request(tx, request, form), brief_id, trigger_id)
+        return RedirectResponse(f"/goals/{brief_id}#goal-plan", 303)
+
     @app.post("/goals/{brief_id}/questions/{question_id}/resolve")
     def resolve(request: Request, brief_id: UUID, question_id: UUID, form: Annotated[DecisionForm, Form()]):
         with app.state.transaction() as tx:

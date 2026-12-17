@@ -34,7 +34,15 @@
   {% elif active_steps %}
     <p class="wl-muted">当前有 {{ active_steps|length }} 项工作{{ '可并行推进' if active_steps|length > 1 else '可推进' }}。刷新页面查看最新进展。</p>
   {% endif %}
-  {% for t in triggers %}<p class="wl-copy">{{ t.block_reason or '等待协调智能体调整计划' }} · {{ t.reason }}</p>{% endfor %}
+  {% for t in triggers %}
+    <p class="wl-copy">{{ t.block_reason or '等待协调智能体调整计划' }} · {{ t.reason }}</p>
+    {% if manager and t.displaced %}
+      <form method="post" action="/goals/{{ brief.id }}/triggers/{{ t.id }}/review">
+        {{ proof(active_plan.version) }}
+        <button class="wl-btn wl-btn--secondary" type="submit" data-write>在当前计划中复核</button>
+      </form>
+    {% endif %}
+  {% endfor %}
   {% if not steps and manager %}
     <form method="post" action="/goals/{{ brief.id }}/plans">
       {{ proof(version) }}<input type="hidden" name="baseline_id" value="{{ baseline_id }}">

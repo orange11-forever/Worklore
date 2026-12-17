@@ -91,3 +91,14 @@ def add_evidence(tx, write, brief_id, task_id, source_id: UUID, reason: str):
     if not key:
         raise unavailable()
     command.record(tx, key, 1, {"plan": str(step["plan_id"])})
+
+
+def review_evidence(tx, write, brief_id, trigger_id):
+    goal = goal_for(tx, write.actor, brief_id, manage=True)
+    service._require_preview(tx, write, goal.project_id)
+    command = Command.prepare(write.actor, write.command_id, "goal.review_evidence",
+                              [brief_id, trigger_id, write.expected_version, write.preview])
+    if command.replay(tx):
+        return
+    key = replan.review_displaced(tx, goal.baseline_id, trigger_id, write.expected_version)
+    command.record(tx, key, 1, {"original": str(trigger_id)})

@@ -3,7 +3,7 @@ from fastapi import HTTPException
 
 from worklore.tasks.graph import STATES
 
-from . import decisions, dispatch, history, plan
+from . import decisions, dispatch, history, plan, replan
 from .scope import load_goal
 
 LABELS = {"investigate": "调查", "synthesize": "汇总", "challenge": "独立核对"}
@@ -63,10 +63,7 @@ def panel(tx, actor, brief, manager):
         row["citations"] = [refs[key] for key in row["refs"] or () if key in refs]
     done = sum(t["state"] == "done" for t in rows)
     active = [t for t in rows if t["state"] in ("running","ready","offered")]
-    blocked = tx.execute(
-        """SELECT reason,block_reason,state FROM goal_triggers
-           WHERE baseline_id=%s AND state IN ('blocked','pending') ORDER BY created_at""", (base["id"],),
-    ).fetchall()
+    blocked = replan.open_triggers(tx, base["id"])
     if not timeline:
         return {"plan_unavailable": True}
     verified = (bool(rows) and done == len(rows) and not blocked and bool(timeline)
