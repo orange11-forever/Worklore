@@ -1,0 +1,67 @@
+{% macro fields() %}
+{{ account_fields(shell, uuid4(), job.version if job else 1) }}
+<input type="hidden" name="plan_id" value="{{ dev.plan.id }}">
+{% endmacro %}
+{% set dest='/goals/' ~ brief.id ~ '/development' %}
+<section class="wl-panel" id="development">
+  <div class="wl-panel__head">
+    <h2>隔离开发</h2><strong>{{ dev_labels[job.state] if job else '等待授权' }}</strong>
+  </div>
+  <p class="wl-copy">{{ dev.binding.alias }} · {{ dev.snapshot.origin }} · {{ dev.binding.ref }} · {{ dev.snapshot.commit_sha }}</p>
+  <details><summary>输入与执行范围 · {{ dev.files|length }} 个已提交文件</summary>
+    <p class="wl-copy">{{ dev.files|join('、') }}</p>
+    <p>实现 {{ dev.policy.write|join('、') }} · 新增回归 {{ dev.policy.tests|join('、') }}</p>
+    {% if dev.policy.profile %}<p class="wl-copy">{{ dev.policy.profile.stack }} · {{ dev.policy.profile.directory }} · {{ dev.policy.profile.required|join('、') }} · {{ dev.policy.profile.image }}</p>
+    {% else %}<p>未配置必需检查。仅可预览未验证补丁。</p>{% endif %}
+  </details>
+  {% if not job and manager %}
+  {% if developers and testers and reviewers %}
+  <form method="post" action="{{ dest }}" class="wl-form">
+    {{ fields() }}
+    {% for key,label,choices in [('developer','实现',developers),('tester','独立回归',testers),('reviewer','交付审核人',reviewers)] %}
+    <label class="wl-field">{{ label }}<select class="wl-input" name="{{ key }}">
+    {% for p in choices %}<option value="{{ p.id }}">{{ p.display_name }}{% if p.id == viewer %}（自审）{% endif %}</option>{% endfor %}
+    </select></label>{% endfor %}
+    <label class="wl-field">实现工具<select name="engine" class="wl-input"><option value="builtin">内置模型</option>
+    {% if dev.policy.codex %}<option value="codex">Codex {{ dev.policy.codex.version }} · 最多 {{ dev.policy.codex.limit }} 次，每次 {{ dev.policy.codex.timeout }} 秒</option>{% endif %}</select></label>
+    <label class="wl-field">交付终点<select class="wl-input" name="destination"><option value="preview">仅查看和导出</option>
+    {% if dev.snapshot.origin=='local' and dev.policy.local and dev.policy.profile %}<option value="local">另审后创建本地分支</option>{% endif %}</select></label>
+    <label class="wl-field">新分支<input class="wl-input" name="branch" value="worklore/{{ brief.id }}"></label>
+    <p class="wl-muted">启动后向选定工具提供上列文件、目标和调查结论，并在隔离副本中执行检查。自动返工最多两轮。不会纳入未提交的工作。</p>
+    <button class="wl-btn wl-btn--primary" name="action" value="start" data-write>授权本版开发</button>
+  </form>
+  {% else %}<p>请检查研发、独立测试工具授权，以及有来源访问权的审核人。</p>{% endif %}
+  {% elif job %}
+  <p class="wl-copy">{{ job.reason }}</p>
+  <p class="wl-copy">{{ job.engine }} · {{ job.destination }} · {{ job.branch }} · 审核人 {{ dev.reviewers[job.reviewer].display_name }}{% if job.reviewer==job.owner_id %}（自审）{% endif %}</p>
+  {% if job.candidate %}<p class="wl-copy">候选 {{ job.candidate }} · 返工 {{ job.attempt }} / 2</p>{% endif %}
+  {% for path,patch in diffs.items() %}
+    {% set source = job.suite if job.suite and path in job.suite.edits|map(attribute='path')|list else job.code %}
+    <details><summary>{{ path }} · {{ source.reason }}</summary><p class="wl-copy">风险 · {{ source.risk }}</p><pre class="wl-copy">{{ patch }}</pre></details>
+  {% endfor %}
+  {% if diffs %}<p><a href="{{ dest }}/patch">导出差异 · {{ dev_labels[job.state] }}</a></p>{% endif %}
+  {% if job.suite %}{% for c in job.suite.coverage %}<p class="wl-copy">{{ dev.goal.checks[c.check-1] }} → {{ c.name }}</p>{% endfor %}{% endif %}
+  {% if job.report %}
+  {% for name,label in [('baseline','原有基准'),('before','原行为与新增预期'),('original','候选原有检查'),('regression','候选新增回归')] %}
+  {% if job.report.get(name) %}{% set result=job.report[name] %}<details><summary>{{ label }} · {{ result.status }} · 通过 {{ result.passed|length }} / 失败 {{ result.failed|length }}</summary>
+  <p class="wl-copy">{{ result.failed|join('、') }} {{ result.passed|join('、') }}</p></details>{% endif %}
+  {% endfor %}{% endif %}
+  <details><summary>执行记录 · {{ runs|length }}</summary>
+  {% for r in runs %}<p class="wl-copy">{{ r.started_at }} · {{ r.display_name }} · {{ r.engine }}{% if r.simulated %}（模拟）{% endif %} · {{ r.stage }} · {{ r.outcome or '进行中' }} · {{ r.elapsed_ms }} ms · 用量 {{ r.usage or '未知' }}</p>{% endfor %}</details>
+  {% if job.approval %}<p class="wl-copy">操作 {{ job.approval.operation }}</p>{% endif %}
+  {% if job.receipt %}<p class="wl-copy">回执 {{ job.receipt }}</p>{% endif %}
+  <form method="post" action="{{ dest }}" class="wl-form">{{ fields() }}
+    {% if viewer == job.owner_id and job.state=='verified' and job.destination!='preview' %}
+    <label><input type="checkbox" name="coverage" value="yes"> 我已核对每项验收与用例覆盖</label>
+    <button name="action" value="request" class="wl-btn wl-btn--primary" data-write>申请交付此提交</button>
+    {% elif viewer==job.reviewer and job.state=='requested' %}
+    <button name="action" value="approve" class="wl-btn wl-btn--primary" data-write>批准创建指定分支</button>
+    <button name="action" value="reject" class="wl-btn wl-btn--secondary" data-write>拒绝交付</button>
+    {% elif viewer==job.owner_id and job.state=='unknown' %}
+    <button name="action" value="reconcile" class="wl-btn wl-btn--primary" data-write>按原操作对账</button>
+    {% endif %}
+    {% if viewer==job.owner_id and job.state in ['develop','regress','check','verified','requested'] %}
+    <button name="action" value="cancel" class="wl-btn wl-btn--secondary" data-write>停止开发</button>{% endif %}
+  </form>
+  {% endif %}
+</section>

@@ -64,6 +64,13 @@ def register_source_routes(app: FastAPI, templates):
                    WHERE b.org_id=%s AND (%s::uuid IS NULL OR b.project_id=%s) ORDER BY b.alias,b.id""",
                 (actor.org_id, project_id, project_id),
             ).fetchall()
+            for row in bindings:
+                try:
+                    spec=catalog.configuration(actor.org_id,row["project_id"],row["alias"])
+                    row["invalid"]=spec.fingerprint!=row["config_digest"]
+                    row["development"]=spec.development
+                except ValueError:
+                    row["invalid"]=True
             readers = list(_readers(tx, actor, project_id, bindings[0]["id"])) if project_id and bindings else []
             shell = build_shell(tx, request, session, current="org.sources", project_id=project_id)
         return render(request, templates, "sources.html", {

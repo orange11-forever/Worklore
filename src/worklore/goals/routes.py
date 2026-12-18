@@ -180,6 +180,9 @@ def register_goal_routes(app: FastAPI, templates):
                                pending=draft["revision"] == brief["version"])
                 if brief["baseline_version"]:
                     context.update(workspace.panel(tx, actor, brief, context["manager"]))
+                    if context.get("active_plan"):
+                        from worklore.development.routes import panel
+                        context.update(panel(tx,actor,brief_id))
                 if progress is not None:
                     from .progress import visible_claims
                     context["progress_reply"] = visible_claims(progress, context.get("timeline", []))

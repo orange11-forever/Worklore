@@ -26,10 +26,14 @@ class Binding:
     paths: tuple[str, ...]
     local: Path | None = field(repr=False)
     github: str | None
+    development: dict | None = None
 
     @property
     def fingerprint(self):
-        return digest(asdict(self))
+        values=asdict(self)
+        if self.development is None:
+            values.pop("development")
+        return digest(values)
 
 
 def valid_path(path):
@@ -59,8 +63,12 @@ def configuration(org_id, project_id, alias):
         if repo is not None and (not re.fullmatch(r"[\w-]+/[\w-][\w.-]*", repo, re.ASCII)
                                  or ".." in repo or repo.endswith((".git", "."))):
             raise ValueError
+        settings=raw.get("development")
+        if settings is not None:
+            from worklore.development.execution import Policy
+            Policy.model_validate(settings,strict=True)
         return Binding(org_id, project_id, alias, branch, tuple(sorted(set(paths))),
-                       local.resolve() if local else None, repo)
+                       local.resolve() if local else None, repo,settings)
     except (OSError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
         raise ValueError("请核对来源目录、组织、项目、分支和允许的路径") from None
 
