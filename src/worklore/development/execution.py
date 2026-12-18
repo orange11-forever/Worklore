@@ -116,10 +116,56 @@ def archive(files):
     return data.getvalue()
 
 
-def sandbox(image, script, args, files, timeout, active, *, network="none", key=None):
+def _environment():
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() in ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "TEMP", "TMP")
+    }
+
+
+def stop(operation):
+    """Only clean up a container with both our persisted name and operation label."""
+
+    def containers():
+        return (
+            subprocess.run(
+                [
+                    "docker",
+                    "ps",
+                    "-aq",
+                    "--no-trunc",
+                    "--filter",
+                    "name=^/worklore-dev-" + operation.hex + "$",
+                    "--filter",
+                    "label=worklore.run=" + operation.hex,
+                ],
+                capture_output=True,
+                timeout=10,
+                env=_environment(),
+                check=True,
+            )
+            .stdout.decode()
+            .split()
+        )
+
+    try:
+        for key in containers():
+            if not re.fullmatch("[0-9a-f]{64}", key):
+                return False
+            subprocess.run(
+                ["docker", "rm", "-f", key], capture_output=True, timeout=10, env=_environment(), check=False
+            )
+        return not containers()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
+
+
+def sandbox(image, script, args, files, timeout, active, *, network="none", key=None, operation=None):
     if not re.fullmatch(IMAGE, image) or any(not valid_path(p) for p in files):
         raise ValueError("镜像或资料路径不可用")
-    name = "worklore-dev-" + uuid4().hex
+    operation = operation or uuid4()
+    name = "worklore-dev-" + operation.hex
     cmd = [
         "docker",
         "run",
@@ -127,6 +173,7 @@ def sandbox(image, script, args, files, timeout, active, *, network="none", key=
         "--pull=never",
         "--name",
         name,
+        "--label=worklore.run=" + operation.hex,
         "-i",
         "--network",
         network,
@@ -140,17 +187,22 @@ def sandbox(image, script, args, files, timeout, active, *, network="none", key=
         "--tmpfs=/tmp:rw,nosuid,nodev,size=64m,mode=1777",
         "--workdir=/tmp",
         "--env=HOME=/tmp/home",
-        "--entrypoint=/bin/sh",
+        "--entrypoint=/usr/bin/timeout",
     ]
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k.upper() in ("PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "TEMP", "TMP")
-    }
+    env = _environment()
     if key:
         cmd += ["--env=CODEX_API_KEY"]
         env["CODEX_API_KEY"] = key
-    cmd += [image, "-ec", "mkdir home job; tar -xf -; cd job; " + script, "worklore", *args]
+    cmd += [
+        image,
+        "--kill-after=2s",
+        f"{timeout}s",
+        "/bin/sh",
+        "-ec",
+        "mkdir home job; tar -xf -; cd job; " + script,
+        "worklore",
+        *args,
+    ]
     if not active():
         raise ValueError("授权已停止")
     data = archive(files)
@@ -196,15 +248,7 @@ def sandbox(image, script, args, files, timeout, active, *, network="none", key=
         if process.poll() is None or process.returncode == 125:
             process.kill()
             process.wait(timeout=5)
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10, env=env, check=False)
-            remaining = subprocess.run(
-                ["docker", "ps", "-aq", "--filter", "name=^/" + name + "$"],
-                capture_output=True,
-                timeout=10,
-                env=env,
-                check=False,
-            )
-            if remaining.returncode or remaining.stdout.strip():
+            if not stop(operation):
                 raise ValueError("无法确认停止，结果未知")
 
 
@@ -280,7 +324,15 @@ def codex(config, token, call, active):
     cd /tmp; tar -cf - events job
     """
     status, raw = sandbox(
-        config.image, script, [config.version], files, config.timeout, active, network=config.network, key=token
+        config.image,
+        script,
+        [config.version],
+        files,
+        config.timeout,
+        active,
+        network=config.network,
+        key=token,
+        operation=getattr(active, "operation", None),
     )
     if status or len(raw) > 2 * MAX_BYTES or token.encode() in raw:
         raise ValueError("外部工具失败或结果不可用")

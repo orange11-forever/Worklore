@@ -259,7 +259,9 @@ def inbox(tx, actor):
                     {
                         "category": "待决策",
                         "title": ctx.goal.goal[:100],
-                        "label": "审核开发交付" if ctx.job["state"] == "requested" else "查看开发结果",
+                        "label": {"requested": "审核开发交付", "environment": "核对执行环境与测试配置"}.get(
+                            ctx.job["state"], "查看开发结果"
+                        ),
                         "url": f"/goals/{row['brief_id']}#development",
                     }
                 )

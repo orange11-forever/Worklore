@@ -23,7 +23,7 @@ def _claim(tx):
         JOIN baselines b ON b.id=j.baseline_id JOIN organizations o ON o.id=j.org_id
         WHERE (j.running IS NULL AND j.state IN ('develop','regress','check','deliver'))
            OR j.deadline<=clock_timestamp()
-        ORDER BY j.updated_at LIMIT 1 FOR NO KEY UPDATE OF o SKIP LOCKED""").fetchone()
+        ORDER BY j.updated_at LIMIT 1 FOR NO KEY UPDATE OF o,j SKIP LOCKED""").fetchone()
     if not j:
         return False
     if j["running"]:
@@ -34,7 +34,7 @@ def _claim(tx):
             (state, j["id"]),
         )
         tx.execute("UPDATE development_runs SET outcome='unknown' WHERE id=%s", (j["running"],))
-        return True
+        return j["running"], state
     owner = Actor(j["owner_id"], j["org_id"], "human", None)
     try:
         ctx = service.context(tx, owner, j["brief_id"])
@@ -154,7 +154,9 @@ def _check(ctx, base, active):
     report["before"] = checks.run(profile, ctx.files | suite.files(), paths, active)
     report["original"] = checks.run(profile, candidate, profile.required, active)
     report["regression"] = checks.run(profile, candidate, paths, active)
-    state = checks.decide(report["baseline"], report["original"], report["regression"], mapping)
+    state = checks.decide(
+        report["baseline"], report["original"], report["regression"], mapping, before=report["before"]
+    )
     if state == "repair":
         if j["attempt"] >= 2:
             return "exhausted", "两轮修正后仍有失败，请人工复核"
@@ -180,12 +182,13 @@ def _deliver(ctx, base, active):
         raise ValueError("交付版本已变化")
     ref = tree.branch_name(j["branch"])
     actual = local._git(ctx.binding, "for-each-ref", "--format=%(refname) %(objectname)", ref).decode().strip()
+    commit = None
     if not actual:
-        tree.publish(ctx.binding, base, candidate, j["branch"])
+        commit = tree.prepare_publication(ctx.binding, base, candidate, j["branch"])
     elif actual != ref + " " + candidate["sha"] or not j["recovery"]:
-        return "blocked", "新分支名已占用"
+        return "blocked", "新分支名已占用", None
     j["receipt"] = {"operation": request["operation"], "sha": candidate["sha"], "branch": j["branch"]}
-    return "delivered", "已创建本地新分支"
+    return "delivered", "已创建本地新分支", commit
 
 
 def run_once(transaction, model):
@@ -193,11 +196,21 @@ def run_once(transaction, model):
         picked = _claim(tx)
     if isinstance(picked, bool):
         return picked
+    if len(picked) == 2:
+        expired, _ = picked
+        with transaction() as tx:
+            engine = tx.execute("SELECT engine FROM development_runs WHERE id=%s", (expired,)).fetchone()[
+                "engine"
+            ]
+        if engine in ("codex", "docker") and not execution.stop(expired):
+            with transaction() as tx:
+                tx.execute("UPDATE development_runs SET outcome='stop_unknown' WHERE id=%s", (expired,))
+        return True
     ctx, owner, op, engine, who = picked
     j = ctx.job
     stage = j["state"]
     start = time.monotonic()
-    result = usage = call = None
+    result = usage = call = commit = None
 
     def current(tx):
         try:
@@ -216,6 +229,7 @@ def run_once(transaction, model):
         with transaction() as tx:
             return current(tx)
 
+    active.operation = op
     state, reason = "blocked", "开发结果不可用"
     try:
         if engine == "builtin":
@@ -265,7 +279,7 @@ def run_once(transaction, model):
                     "SELECT count(*)>1 AS retry FROM development_runs WHERE job_id=%s AND stage='deliver'",
                     (j["id"],),
                 ).fetchone()["retry"]
-            state, reason = _deliver(ctx, base, active)
+            state, reason, commit = _deliver(ctx, base, active)
     except ModelError as exc:
         result = exc.result
         state, reason = "environment", "模型调用中止 · " + exc.reason
@@ -285,6 +299,12 @@ def run_once(transaction, model):
         call_id = None
         if not valid:
             state, reason = "blocked", "授权、期限或任务已变化，结果未采用"
+        elif commit:
+            # Serialize the atomic ref update and receipt against all revocation paths.
+            try:
+                commit()
+            except ValueError:
+                state, reason = "unknown", "创建分支结果待对账"
         if engine == "builtin":
             call_id = log_call(
                 tx,

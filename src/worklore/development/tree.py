@@ -38,13 +38,14 @@ def inventory(binding, origin, sha, files):
         for row in index["tree"]:
             if row["type"] != "tree":
                 entries[row["path"]] = [row["mode"], github._sha(row["sha"])]
-    if _trees(entries, {}) != root:
+    original = {}
+    if _trees(entries, original) != root:
         raise ValueError("无法无损保留原始 Git 树")
     for name, text in files.items():
         mode, key = entries[name]
         if mode not in ("100644", "100755") or oid("blob", text.encode()) != key:
             raise ValueError("文件与已确认版本不符")
-    return {"sha": sha, "root": root, "entries": entries}
+    return {"sha": sha, "root": root, "entries": entries, "existing": set(original)}
 
 
 def allowed(path, roots):
@@ -172,7 +173,7 @@ def branch_name(branch):
     return "refs/heads/" + branch
 
 
-def publish(binding, base, candidate, branch):
+def prepare_publication(binding, base, candidate, branch):
     ref = branch_name(branch)
     if local.head(binding) != base["sha"] or candidate["parent"] != base["sha"]:
         raise ValueError("基准已移动")
@@ -202,7 +203,15 @@ def publish(binding, base, candidate, branch):
     if local._git(binding, "for-each-ref", "--format=%(refname)", ref):
         raise ValueError("分支已存在")
     for key, (kind, data) in candidate["objects"].items():
+        if key in base["existing"]:
+            continue
         if put(data, "hash-object", "-t", kind, "-w", "--stdin") != key:
             raise ValueError("对象版本不一致")
     command = f"verify refs/heads/{binding.ref} {base['sha']}\ncreate {ref} {candidate['sha']}\n"
-    put(command.encode(), "update-ref", "--no-deref", "--stdin")
+
+    def commit():
+        if local.head(binding) != base["sha"]:
+            raise ValueError("基准已移动")
+        put(command.encode(), "update-ref", "--no-deref", "--stdin")
+
+    return commit

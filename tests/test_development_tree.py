@@ -47,7 +47,7 @@ def test_isolated_commit_preserves_index_dirty_files_modes_and_unrelated_trees(r
     change = {"src/a.py": "new", "src/deep/b.py": "another\n", "tests/test_new.py": "assert 1\n"}
     candidate = tree.build(base, change, base["sha"], 1777777777, "Example")
     assert not git("branch", "--list", "worklore/run")
-    tree.publish(b, base, candidate, "worklore/run")
+    tree.prepare_publication(b, base, candidate, "worklore/run")()
     assert git("rev-parse", "worklore/run").decode() == candidate["sha"]
     assert git("show", "worklore/run:src/a.py") == b"new"
     assert git("ls-tree", "worklore/run", "src/a.py").startswith(b"100755")
@@ -57,10 +57,10 @@ def test_isolated_commit_preserves_index_dirty_files_modes_and_unrelated_trees(r
     assert (b.local / "src/a.py").read_text() == "dirty" and (b.local / "mine").read_text() == "untracked"
     assert tree.diff(files, change)["src/a.py"].endswith("\\ No newline at end of file\n")
     with pytest.raises(ValueError):
-        tree.publish(b, base, candidate, "worklore/run")
+        tree.prepare_publication(b, base, candidate, "worklore/run")()
     git("commit", "-m", "moved")
     with pytest.raises(ValueError):
-        tree.publish(b, base, candidate, "worklore/next")
+        tree.prepare_publication(b, base, candidate, "worklore/next")()
     assert not git("branch", "--list", "worklore/next")
 
 

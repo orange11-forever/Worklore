@@ -96,14 +96,68 @@ def test_container_profiles(stack, files, case, name):
     assert run(files[case])["passed"] == [name]
     assert run(files[case].replace(",2)", ",3)").replace("==2", "==3"))["status"] == "failed"
     assert run("# none" if stack == "python312" else "//none")["status"] != "passed"
+    empty = "test/test_empty.py" if stack == "python312" else "test/empty.test.js"
+    assert checks.run(config, files | {empty: "\n"}, [case, empty], lambda: True)["status"] != "passed"
     with pytest.raises(ValueError, match="停止"):
         checks.run(config, files, [case], lambda: False)
 
 
 def test_missing_mapping_and_disappearing_tests_block():
     ok = {"status": "passed", "passed": ["one"], "failed": []}
-    assert checks.decide(ok, ok, ok, ["one"]) == "verified"
-    assert checks.decide(ok, ok, ok, ["missing"]) == "coverage"
-    assert checks.decide(ok, ok | {"passed": ["other"]}, ok, ["one"]) == "environment"
-    assert checks.decide(ok, ok, ok | {"status": "failed"}, ["one"]) == "repair"
-    assert checks.decide(ok, ok, {"status": "unknown"}, ["one"]) == "environment"
+    assert checks.decide(ok, ok, ok, ["one"], before=ok) == "verified"
+    assert checks.decide(ok, ok, ok, ["missing"], before=ok) == "coverage"
+    assert checks.decide(ok, ok | {"passed": ["other"]}, ok, ["one"], before=ok) == "environment"
+    assert checks.decide(ok, ok, ok | {"status": "failed"}, ["one"], before=ok) == "repair"
+    assert checks.decide(ok, ok, {"status": "unknown"}, ["one"], before=ok) == "environment"
+
+
+def test_missing_or_changed_base_regression_is_not_proof():
+    ok = {"status": "passed", "passed": ["one"], "failed": []}
+    assert checks.decide(ok, ok, ok, ["one"], before={"status": "unknown"}) == "environment"
+    assert checks.decide(ok, ok, ok, ["one"], before=ok | {"passed": ["other"]}) == "environment"
+    assert (
+        checks.decide(ok, ok, ok, ["one"], before={"status": "failed", "passed": [], "failed": ["one"]})
+        == "verified"
+    )
+
+
+def test_rejects_forged_object_records():
+    assert checks.parse(0, b'[{"one":1,"passed":2}]')["status"] != "passed"
+
+
+def test_executor_has_independent_deadline_and_recoverable_identity(monkeypatch):
+    from uuid import uuid4
+
+    op = uuid4()
+    invoked = []
+
+    def intercept(cmd, **kwargs):
+        invoked.extend(cmd)
+        raise OSError
+
+    monkeypatch.setattr(ex.subprocess, "Popen", intercept)
+    with pytest.raises(OSError):
+        ex.sandbox("sha256:" + "1" * 64, "true", [], {}, 20, lambda: True, operation=op)
+    assert "worklore-dev-" + op.hex in invoked
+    assert "--entrypoint=/usr/bin/timeout" in invoked and "20s" in invoked
+
+
+def test_malformed_reports_distinguish_collection_from_missing_output():
+    assert checks.parse(5, b"")["reason"] == "no_cases"
+    assert checks.parse(0, b"")["reason"] == "missing_output"
+
+
+def test_timeout_cannot_produce_a_successful_result():
+    from uuid import uuid4
+
+    image = os.getenv("WORKLORE_TEST_NODE22")
+    if not image:
+        pytest.skip("Set the dedicated Node 22 integration image")
+    op = uuid4()
+    try:
+        status, _ = ex.sandbox(image, "sleep 15", [], {}, 1, lambda: True, operation=op)
+    except ValueError as exc:
+        assert "超时" in str(exc)
+    else:
+        assert status in (124, 137)
+    assert ex.stop(op)

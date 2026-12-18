@@ -168,6 +168,32 @@ def test_cancel_inflight_and_no_duplicate_claim(case, tmp_path, monkeypatch):
     assert s.one("select reserved from goal_usage")["reserved"] == 0
 
 
+def test_revoked_while_objects_are_written_cannot_publish_ref(case, tmp_path, monkeypatch):
+    from worklore.development import tree
+
+    s = prepare(case, tmp_path, monkeypatch)
+    monkeypatch.setattr("worklore.development.checks.run", green)
+    start(s)
+    drain(s)
+    assert submit(s, action="request", coverage="yes").status_code == 303
+    assert submit(s, "chen", action="approve").status_code == 303
+    original = tree.subprocess.run
+
+    def intercept(args, *a, **kw):
+        result = original(args, *a, **kw)
+        if "hash-object" in args and "commit" in args:
+            with s.tx() as tx:
+                tx.execute(
+                    "DELETE FROM project_role_assignments WHERE actor_id=%s AND role='reviewer'", (s.peer.id,)
+                )
+        return result
+
+    monkeypatch.setattr(tree.subprocess, "run", intercept)
+    drain(s)
+    assert not s.git("branch", "--list", "worklore/test")
+    assert job(s)["state"] == "blocked"
+
+
 def test_approval_cannot_follow_a_changed_catalog(case, tmp_path, monkeypatch):
     s = prepare(case, tmp_path, monkeypatch)
     monkeypatch.setattr("worklore.development.checks.run", green)
@@ -181,6 +207,23 @@ def test_approval_cannot_follow_a_changed_catalog(case, tmp_path, monkeypatch):
     assert job(s)["state"] == "blocked"
     assert not s.git("branch", "--list", "worklore/test")
     assert s.get(s.dev + "/patch").status_code >= 400
+
+
+def test_crashed_external_worker_is_stopped_without_redispatch(case, tmp_path, monkeypatch):
+    from worklore.development import pipeline
+
+    s = prepare(case, tmp_path, monkeypatch, external=True)
+    start(s)
+    with s.tx() as tx:
+        _, _, operation, _, _ = pipeline._claim(tx)
+        tx.execute("UPDATE development_jobs SET deadline=clock_timestamp()-interval '1 minute'")
+    stopped = []
+    monkeypatch.setattr(pipeline.execution, "stop", lambda op: stopped.append(op) or False)
+    drain(s)
+    assert stopped == [operation]
+    assert job(s)["state"] == "blocked"
+    assert s.one("SELECT outcome FROM development_runs")["outcome"] == "stop_unknown"
+    assert not any(c.role == "develop" for c in s.calls)
 
 
 @pytest.mark.parametrize(
@@ -247,6 +290,9 @@ def test_failure_routing_preserves_limits(case, tmp_path, monkeypatch, stop):
         assert sum(c.role == "develop" for c in s.calls) == 3 and sum(c.role == "regress" for c in s.calls) == 1
     if stop == "codex":
         assert not any(c.role == "develop" for c in s.calls)
+    if stop == "environment":
+        assert "核对执行环境与测试配置" in s.get("/inbox").text
+        assert "核对执行环境与测试配置" not in s.get("/inbox", "chen").text
     if stop == "preview":
         assert (
             "未验证" in s.get(s.goal_path).text

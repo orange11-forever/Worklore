@@ -27,7 +27,7 @@
     <label class="wl-field">交付终点<select class="wl-input" name="destination"><option value="preview">仅查看和导出</option>
     {% if dev.snapshot.origin=='local' and dev.policy.local and dev.policy.profile %}<option value="local">另审后创建本地分支</option>{% endif %}</select></label>
     <label class="wl-field">新分支<input class="wl-input" name="branch" value="worklore/{{ brief.id }}"></label>
-    <p class="wl-muted">启动后向选定工具提供上列文件、目标和调查结论，并在隔离副本中执行检查。自动返工最多两轮。不会纳入未提交的工作。</p>
+    <p class="wl-muted">启动后向选定工具提供上列文件、目标和调查结论，并在隔离副本中执行检查。你将作为本次配置联系人接收环境问题。自动返工最多两轮。不会纳入未提交的工作。</p>
     <button class="wl-btn wl-btn--primary" name="action" value="start" data-write>授权本版开发</button>
   </form>
   {% else %}<p>请检查研发、独立测试工具授权，以及有来源访问权的审核人。</p>{% endif %}
@@ -43,11 +43,11 @@
   {% if job.suite %}{% for c in job.suite.coverage %}<p class="wl-copy">{{ dev.goal.checks[c.check-1] }} → {{ c.name }}</p>{% endfor %}{% endif %}
   {% if job.report %}
   {% for name,label in [('baseline','原有基准'),('before','原行为与新增预期'),('original','候选原有检查'),('regression','候选新增回归')] %}
-  {% if job.report.get(name) %}{% set result=job.report[name] %}<details><summary>{{ label }} · {{ result.status }} · 通过 {{ result.passed|length }} / 失败 {{ result.failed|length }}</summary>
+  {% if job.report.get(name) %}{% set result=job.report[name] %}<details><summary>{{ label }} · {{ result.status }} {{ result.get('reason','') }} · 通过 {{ result.passed|length }} / 失败 {{ result.failed|length }}</summary>
   <p class="wl-copy">{{ result.failed|join('、') }} {{ result.passed|join('、') }}</p></details>{% endif %}
   {% endfor %}{% endif %}
   <details><summary>执行记录 · {{ runs|length }}</summary>
-  {% for r in runs %}<p class="wl-copy">{{ r.started_at }} · {{ r.display_name }} · {{ r.engine }}{% if r.simulated %}（模拟）{% endif %} · {{ r.stage }} · {{ r.outcome or '进行中' }} · {{ r.elapsed_ms }} ms · 用量 {{ r.usage or '未知' }}</p>{% endfor %}</details>
+  {% for r in runs %}<p class="wl-copy">{{ r.started_at }} · {{ r.display_name }} · {{ r.engine }}{% if r.simulated %}（模拟）{% endif %} · {{ r.stage }} · {{ r.outcome or '进行中' }} · {{ r.elapsed_ms }} ms · 用量 {{ r.usage or '未知' }} · {{ r.id }}</p>{% endfor %}</details>
   {% if job.approval %}<p class="wl-copy">操作 {{ job.approval.operation }}</p>{% endif %}
   {% if job.receipt %}<p class="wl-copy">回执 {{ job.receipt }}</p>{% endif %}
   <form method="post" action="{{ dest }}" class="wl-form">{{ fields() }}
