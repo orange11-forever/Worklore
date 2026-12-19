@@ -19,6 +19,7 @@ from worklore.agents.registry import register_agent_routes
 from worklore.briefs.sharing import register_sharing
 from worklore.db import PACKAGE, ROOT, database_url, transaction
 from worklore.delivery.routes import register_reviews, review_inbox
+from worklore.development import routes as development
 from worklore.goals.decisions import inbox as goal_inbox
 from worklore.goals.routes import register_goal_routes
 from worklore.identity.admin import apply_admin_command, can_set_limit
@@ -153,6 +154,7 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
             items += verification_inbox(tx, session.actor)
             items += review_inbox(tx, session.actor)
             items += goal_inbox(tx, session.actor)
+            items += development.service.inbox(tx,session.actor)
         return render(request, templates, "inbox.html", {"shell": shell, "items": items})
 
     # Register /projects/new before the dynamic UUID route.
@@ -190,6 +192,7 @@ def create_app(*, dsn: str | None = None, model: ModelPort | None = None) -> Fas
     register_agent_routes(app, templates)
     register_source_routes(app, templates)
     register_goal_routes(app, templates)
+    development.register(app)
     register_workflow(app, templates)
     register_verification(app, templates)
     register_reviews(app, templates)

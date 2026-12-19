@@ -74,6 +74,9 @@ def run_once(transaction, model: ModelPort, *, handler=None, prefer_replan=True)
     with transaction() as tx:
         picked, lease = _next(tx, handler is not None, prefer_replan=prefer_replan)
     if lease is None:
+        if not picked and not explicit:
+            from worklore.development import pipeline
+            return pipeline.run_once(transaction,model)
         return picked
     if lease.kind == "goal_step" and not explicit:
         from worklore.goals.execution import execute

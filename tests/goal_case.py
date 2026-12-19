@@ -41,14 +41,14 @@ def approval(s):
             "agents": [str(s.agent.id)], "model_limit": 48, "command_id": str(uuid4()), "preview": preview(s)}
 
 
-def confirmed(case, *, agents=("coordinator", "engineering", "testing")):
+def confirmed(case, *, agents=("coordinator", "engineering", "testing"), source=None):
     from tests.workflow import Scenario
     from worklore.goals.contracts import WriteRequest
     from worklore.goals.plan import Step
     from worklore.goals.scope import load_goal
 
-    s = configure(Scenario(case))
-    s.goal_path = create(s, refs=[s.share()])
+    s = configure(source or Scenario(case))
+    s.goal_path = create(s, refs=[ref.id for ref in s.files().values()] if source else [s.share()])
     params = approval(s) | {"agents": [str(s.actors[a].id) for a in agents]}
     result = s.post(s.goal_path + "/confirm", **params)
     assert result.status_code == 303, result.text

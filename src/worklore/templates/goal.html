@@ -13,6 +13,7 @@
   {% if revision_hidden %}
   <p class="wl-muted">正在显示有权查看的已确认版本。最新草案已不可用，仍可管理原有协作任务。</p>
   {% endif %}
+  {% if dev is defined %}{% include "development.html" %}{% endif %}
   {% include "goal_plan.html" %}
   <section class="wl-panel">
     {% if instruction %}<h2>原始需求</h2><p class="wl-copy">{{ instruction }}</p>{% endif %}

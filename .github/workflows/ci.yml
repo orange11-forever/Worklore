@@ -58,6 +58,12 @@ jobs:
         run: uv run --locked playwright install --with-deps --only-shell chromium
       - name: Build the isolated Node 22 runner
         run: uv run --locked worklore runner-build
+      - name: Prepare project check images
+        run: |
+          docker pull node:22-bookworm-slim
+          docker build -f runner/Python.Dockerfile -t worklore-python:m8 runner
+          echo "WORKLORE_TEST_NODE22=$(docker image inspect node:22-bookworm-slim --format '{{.Id}}')" >> "$GITHUB_ENV"
+          echo "WORKLORE_TEST_PYTHON312=$(docker image inspect worklore-python:m8 --format '{{.Id}}')" >> "$GITHUB_ENV"
       - name: Run the full suite against PostgreSQL
         run: uv run --locked pytest -q -ra --strict-markers
       - name: Verify installed wheel and packaged resources

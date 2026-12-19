@@ -29,6 +29,12 @@
         {% if b.omitted %}<p class="wl-muted">未收录 · {{ b.omitted|join('、') }}</p>{% endif %}
       {% else %}<p class="wl-muted">请在运行端使用此编号同步。调整读者后需要重新同步。</p>{% endif %}
     {% endif %}
+    {% if b.development %}
+    <h3>可额外授权的开发范围</h3>
+    <p class="wl-copy">批准此登记后，项目负责人可逐目标启用以下开发权限。交付仍需指定审核人批准。</p>
+    <pre class="wl-copy">{{ b.development | tojson(indent=2) }}</pre>
+    {% endif %}
+    {% if b.invalid %}<p>配置已变动，请重新登记。</p>{% endif %}
     {% if not project_id or b.state != 'pending' %}
     <form action="{{ dest }}" method="post" class="wl-form">
       {{ account_fields(shell, uuid4(), b.version) }}
