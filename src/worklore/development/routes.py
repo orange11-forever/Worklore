@@ -37,7 +37,18 @@ class FormData(BaseModel):
     context_version: int
     command_id: UUID
     expected_version: int = Field(ge=1)
-    action: Literal["start", "request", "approve", "reject", "reconcile", "cancel"]
+    action: Literal[
+        "start",
+        "request",
+        "approve",
+        "reject",
+        "reconcile",
+        "cancel",
+        "sync",
+        "repair",
+        "share_summary",
+        "withdraw_summary",
+    ]
     plan_id: UUID
     engine: Literal["builtin", "codex"] = "builtin"
     developer: UUID | None = None
@@ -46,19 +57,34 @@ class FormData(BaseModel):
     destination: Literal["preview", "local", "github"] = "preview"
     branch: str = Field(default="", max_length=100)
     coverage: str = ""
+    title: str = Field(default="", max_length=180)
+    body: str = Field(default="", max_length=4000)
+    poll: Literal["yes", ""] = ""
+    allow_repair: Literal["yes", ""] = ""
+    feedback_id: UUID | None = None
+    confirm_scope: Literal["yes", ""] = ""
+    repair_note: str = Field(default="", max_length=600)
 
 
 def panel(tx, actor, brief):
+    from . import feedback
+
     try:
         ctx = service.context(tx, actor, brief)
     except (ValueError, HTTPException):
         return {}
     j = ctx.job
+    observation = feedback.latest(tx, j)
     return {
         "dev": ctx,
         "job": j,
         "dev_labels": LABELS,
         "viewer": actor.id,
+        "observation": observation,
+        "feedback_summary": feedback.summary(observation["payload"]) if observation else None,
+        "share_preview": feedback.share_text(ctx, observation) if observation else None,
+        "diagnosis": feedback.diagnosis(observation["payload"]) if observation else None,
+        "can_repair": feedback.can_repair(j, observation),
         "developers": [p for p in ctx.agents.values() if service.capable(p, "engineering")],
         "testers": [p for p in ctx.agents.values() if service.capable(p, "testing")],
         "reviewers": [p for p in ctx.reviewers.values() if p["id"] != actor.id or ctx.policy.self_review],

@@ -13,6 +13,7 @@ from worklore.identity.accounts import Actor
 from worklore.identity.commands import expect_version
 from worklore.identity.policy import project_scope
 from worklore.sources import catalog, sync
+from worklore.sources.content import SECRET
 
 from . import execution, tree
 
@@ -29,6 +30,8 @@ class Context:
     agents: dict
     reviewers: dict
     job: dict | None
+    repair_evidence: dict | None = None
+    repair_digest: str | None = None
 
 
 def context(tx, actor, brief):
@@ -51,7 +54,7 @@ def context(tx, actor, brief):
     for row in rows:
         dispatch.require_provenance(tx, row["id"])
     snapshot = tx.execute(
-        """SELECT s.*,b.alias,b.config_digest FROM source_bindings b
+        """SELECT s.*,b.alias,b.config_digest,b.synced_at FROM source_bindings b
           JOIN source_snapshots s ON s.id=b.snapshot_id AND s.binding_version=b.version
           WHERE b.org_id=%s AND b.project_id=%s AND b.status IN ('ready','partial') AND b.state='enabled'""",
         (actor.org_id, goal.project_id),
@@ -93,6 +96,20 @@ def context(tx, actor, brief):
     ctx = Context(goal, plan, binding, snapshot, policy, files, rows, agents, reviewers, job)
     if job and mandate(tx, ctx, job) != job["mandate"]:
         raise unavailable()
+    if job and job["repair_origin"]:
+        from . import feedback
+
+        row = feedback.latest(tx, job)
+        if not row or row["id"] != job["repair_origin"] or not job["remote_options"]["repair"]:
+            raise unavailable()
+        ctx.repair_digest = digest(row["payload"])
+        ctx.repair_evidence = {
+            "head": row["head_sha"],
+            "observed_at": row["observed_at"].isoformat(),
+            "owner_note": job["repair_note"],
+            "checks": row["payload"]["checks"],
+            "review": row["payload"]["review"],
+        }
     return ctx
 
 
@@ -130,7 +147,20 @@ def mandate(tx, ctx, j):
         if j["destination"] == "local" and not ctx.policy.local:
             raise unavailable()
         if j["destination"] == "github":
-            raise unavailable()
+            policy = ctx.policy.github
+            options = j["remote_options"]
+            if (
+                not policy
+                or not ctx.policy.profile
+                or not ctx.binding.github
+                or not options
+                or options["poll"]
+                and not policy.poll_seconds
+                or options["repair"]
+                and not policy.repair
+                or j["branch"].casefold() == ctx.binding.ref.casefold()
+            ):
+                raise unavailable()
     return digest(
         [
             ctx.binding.fingerprint,
@@ -145,6 +175,7 @@ def mandate(tx, ctx, j):
             j["engine"],
             j["destination"],
             j["branch"],
+            *([j["remote_options"]] if j["destination"] == "github" else []),
         ]
     )
 
@@ -154,10 +185,14 @@ def start(tx, actor, ctx, form):
     if ctx.job or form.plan_id != ctx.plan["id"]:
         raise HTTPException(409, "计划已变化或已启动")
     row = form.model_dump() | {"owner_id": actor.id}
+    options = (
+        {"poll": bool(form.poll), "repair": bool(form.allow_repair)} if form.destination == "github" else None
+    )
+    row["remote_options"] = options
     proof = mandate(tx, ctx, row)
     tx.execute(
         """INSERT INTO development_jobs(org_id,baseline_id,plan_id,owner_id,developer,tester,reviewer,
-               engine,destination,branch,mandate,state) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'develop')""",
+               engine,destination,branch,mandate,remote_options,state) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'develop')""",
         (
             actor.org_id,
             ctx.goal.baseline_id,
@@ -170,6 +205,7 @@ def start(tx, actor, ctx, form):
             form.destination,
             form.branch,
             proof,
+            Jsonb(options) if options else None,
         ),
     )
 
@@ -181,9 +217,9 @@ def changes(ctx):
     return code | suite
 
 
-def approval(ctx):
+def approval(ctx, form=None):
     j = ctx.job
-    return {
+    data = {
         "source": ctx.binding.alias,
         "repository": ctx.binding.github,
         "base": ctx.snapshot["commit_sha"],
@@ -197,6 +233,72 @@ def approval(ctx):
         "reviewer": str(j["reviewer"]),
         "self_review": j["owner_id"] == j["reviewer"],
     }
+    if j["destination"] == "github":
+        prior = j["receipt"]
+        if prior:
+            title, body = prior["title"], prior["body"]
+            if form and (form.title or form.body):
+                raise HTTPException(422, "沿用 PR 时不得修改标题或正文")
+        elif form:
+            title, body = form.title.strip(), form.body.strip().replace("\r\n", "\n")
+        else:
+            title, body = j["approval"]["title"], j["approval"]["body"]
+        if not title or not body or not title.isprintable() or SECRET.search(title + "\n" + body):
+            raise HTTPException(422, "请提供可公开的 PR 标题和正文，移除敏感内容")
+        data.update(
+            title=title,
+            body=body,
+            repository_id=ctx.policy.github.repository_id,
+            action="update" if prior else "create",
+            number=prior["number"] if prior else None,
+            parent=j["parent_sha"],
+            feedback=str(j["repair_origin"]) if prior else None,
+        )
+    return data
+
+
+def invalidate_source(tx, ctx):
+    """A denied repository must no longer authorize cached content or exported patches."""
+    s = ctx.snapshot
+    tx.execute(
+        """UPDATE source_bindings SET status='stale',snapshot_id=NULL,synced_at=clock_timestamp()
+        WHERE id=%s AND snapshot_id=%s AND version=%s AND synced_at IS NOT DISTINCT FROM %s
+          AND EXISTS (SELECT 1 FROM source_snapshots WHERE id=%s AND origin='github')""",
+        (s["binding_id"], s["id"], s["binding_version"], s["synced_at"], s["id"]),
+    )
+
+
+def _restore_delivery(tx, j):
+    prior = tx.execute(
+        """SELECT approval,delivered_evidence FROM development_reviews
+                 WHERE job_id=%s AND decision='approve' AND receipt=%s""",
+        (j["id"], Jsonb(j["receipt"])),
+    ).fetchone()
+    if not prior or not prior["delivered_evidence"]:
+        raise unavailable()
+    evidence = prior["delivered_evidence"]
+    if prior["approval"]["candidate"] != j["receipt"]["sha"] or prior["approval"]["evidence"] != digest(
+        [evidence[k] for k in ("code", "suite", "report")]
+    ):
+        raise unavailable()
+    tx.execute(
+        """UPDATE development_jobs SET state='delivered',version=version+1,
+        reason='本次修复已终止，继续跟进原 PR',updated_at=clock_timestamp(),running=NULL,deadline=NULL,
+        code=%s,suite=%s,report=%s,approval=%s,candidate=%s,parent_sha=%s,stamp=%s,
+        repair_note=NULL,repair_origin=NULL,next_sync=CASE WHEN %s THEN clock_timestamp() END
+        WHERE id=%s""",
+        (
+            Jsonb(evidence["code"]),
+            Jsonb(evidence["suite"]),
+            Jsonb(evidence["report"]),
+            Jsonb(prior["approval"]),
+            j["receipt"]["sha"],
+            prior["approval"]["parent"],
+            evidence["stamp"],
+            j["remote_options"]["poll"],
+            j["id"],
+        ),
+    )
 
 
 def control(tx, actor, ctx, form):
@@ -206,6 +308,12 @@ def control(tx, actor, ctx, form):
     expect_version(j["version"], form.expected_version)
     action = form.action
     owner = actor.id == j["owner_id"]
+    if action != "request" and (form.title or form.body):
+        raise HTTPException(422, "审核时不得变更交付内容")
+    if action in ("sync", "repair", "share_summary", "withdraw_summary"):
+        from . import feedback
+
+        return feedback.control(tx, ctx, actor, form)
     if owner and action == "cancel" and j["state"] in ("develop", "regress", "check", "verified", "requested"):
         state = "cancelled"
     elif (
@@ -216,7 +324,7 @@ def control(tx, actor, ctx, form):
         and form.coverage == "yes"
     ):
         state = "requested"
-        request = approval(ctx) | {"operation": str(uuid4())}
+        request = approval(ctx, form) | {"operation": str(uuid4())}
         tx.execute(
             "INSERT INTO development_reviews(job_id,version,approval) VALUES (%s,%s,%s)",
             (j["id"], j["version"], Jsonb(request)),
@@ -236,6 +344,8 @@ def control(tx, actor, ctx, form):
                   WHERE job_id=%s AND approval=%s AND decision IS NULL""",
             (action, j["id"], Jsonb(j["approval"])),
         )
+    if state in ("rejected", "cancelled") and j["repair_origin"]:
+        return _restore_delivery(tx, j)
     tx.execute(
         """UPDATE development_jobs SET state=%s,version=version+1,reason='',updated_at=clock_timestamp(),
                   running=NULL,deadline=NULL
@@ -248,8 +358,12 @@ def inbox(tx, actor):
     result = []
     for row in tx.execute(
         """SELECT j.id,b.brief_id FROM development_jobs j JOIN baselines b ON b.id=j.baseline_id
+        LEFT JOIN development_feedback f ON f.id=j.feedback_id
         WHERE j.org_id=%s AND ((j.state='requested' AND j.reviewer=%s) OR
-          (j.state IN ('owner','coverage','exhausted','environment','verified','unknown') AND j.owner_id=%s))""",
+          ((j.state IN ('owner','coverage','exhausted','environment','verified','unknown')
+            OR (j.state='delivered' AND f.payload->>'pr'='open' AND
+                (f.payload->>'ci'='failed' OR f.payload->>'review'='changes_requested')))
+           AND j.owner_id=%s))""",
         (actor.org_id, actor.id, actor.id),
     ).fetchall():
         try:
@@ -259,9 +373,11 @@ def inbox(tx, actor):
                     {
                         "category": "待决策",
                         "title": ctx.goal.goal[:100],
-                        "label": {"requested": "审核开发交付", "environment": "核对执行环境与测试配置"}.get(
-                            ctx.job["state"], "查看开发结果"
-                        ),
+                        "label": {
+                            "requested": "审核开发交付",
+                            "environment": "核对执行环境与测试配置",
+                            "delivered": "处理 PR 反馈",
+                        }.get(ctx.job["state"], "查看开发结果"),
                         "url": f"/goals/{row['brief_id']}#development",
                     }
                 )

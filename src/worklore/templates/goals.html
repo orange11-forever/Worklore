@@ -6,8 +6,17 @@
 <div class="wl-page">
   <header class="wl-page__head">
     <h1>项目目标</h1>
-    <p class="wl-muted">确认目标后，负责人可以启动只读调查、汇总和独立核对。智能体不会改动仓库或运行项目代码。</p>
+    <p class="wl-muted">确认目标后，负责人可以启动只读调查、汇总和独立核对。开发和交付需要另外授权。</p>
   </header>
+  {% if development_summaries %}
+  <section class="wl-panel" id="development-summaries">
+    <h2>项目负责人分享的研发进展</h2>
+    {% for item in development_summaries %}
+      <p class="wl-copy">{{ item.text }}</p>
+      <p class="wl-muted wl-copy">研发记录 {{ item.id }} · {{ item.time.strftime('%Y-%m-%d %H:%M %Z') }}</p>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% if result or replay %}
   <section class="wl-panel">
     <h2>本次回答</h2>

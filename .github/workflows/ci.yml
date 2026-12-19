@@ -20,7 +20,7 @@ jobs:
     # Required check on main. Keep this name stable and run it on every PR.
     name: Worklore CI
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-bookworm

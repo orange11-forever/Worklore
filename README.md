@@ -24,7 +24,7 @@
 
 我们先从软件研发做起。以「任务列表支持按负责人筛选」为例，团队成员确定需求和验收条件，个人助理按授权整理资料，组织共享的智能体分别负责开发和测试，最后由人核对证据、决定是否交付。我们的目标是让每次交接都能追溯，让下一个项目用得上这次验证过的做法。
 
-**M8 · 在隔离副本中开发。** 完成项目调查后，负责人可以单独授权已登记仓库中的实现和独立测试。可逐文件审核候选、导出补丁，批准后仅创建指定的新分支。操作步骤和限制见 [M8 开发与验证](docs/pilot/m8-development.md)。
+**M9 · 跟进 GitHub 交付。** 完成项目调查后，负责人可授权 [隔离开发与独立验证](docs/pilot/m8-development.md)。选择 GitHub 交付时，指定审核人需要核对分支、提交、检查与 PR 内容。团队可以跟进当前提交的 CI 和评审，修复并再次获批后更新原 PR。详见 [M9 操作与限制](docs/pilot/m9-github.md)。
 
 默认只读。开始前请阅读 [M6 资料接入](docs/pilot/m6-project-context.md)和 [M7 启动、对照试验与限制](docs/pilot/m7-goal-comparison.md)。仅确认目标或启动调查不会修改仓库或运行项目检查。
 
@@ -308,6 +308,7 @@ uv build --wheel
 | M6 | [项目资料、只读问答和目标确认](docs/pilot/m6-project-context.md)。升级时追加 022–024，旧需求保持原流程 |
 | M7 | [动态分工、求证、局部重排和记录问答](docs/pilot/m7-goal-comparison.md)。从 M6 升级追加 025–028，既有目标不会自动启动 |
 | M8 | [项目开发、独立回归与本地交付](docs/pilot/m8-development.md)。迁移 029 |
-| 后续 M9–M11 | 远端反馈、周报审核与版本评估，详见 [v0.2 规划](docs/superpowers/plans/2026-12-15-worklore-v0.2-roadmap.md) |
+| M9 | [GitHub 审核交付、反馈修复与可选研发摘要](docs/pilot/m9-github.md)。迁移 030，已有来源默认保持原权限 |
+| 后续 M10–M11 | 周报审核与版本评估，详见 [v0.2 规划](docs/superpowers/plans/2026-12-15-worklore-v0.2-roadmap.md) |
 
 [产品设计](docs/superpowers/specs/2026-12-12-worklore-design.md) · [多账号实施计划](docs/superpowers/plans/2026-12-12-worklore-v0.1-multi-account.md) · [界面设计](docs/superpowers/specs/2026-12-12-worklore-frontend-design.md) · [前端交接](docs/superpowers/specs/worklore-frontend-handoff.md) · [离线交接原型](docs/superpowers/specs/worklore-handoff.html)

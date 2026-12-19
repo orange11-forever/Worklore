@@ -46,7 +46,10 @@ def _sha(value):
 
 
 def head(binding):
-    if not binding.github or _get(binding, "").get("full_name") != binding.github:
+    identity = _get(binding, "") if binding.github else {}
+    policy = (getattr(binding,"development",None) or {}).get("github")
+    if (not binding.github or identity.get("full_name") != binding.github
+            or policy and identity.get("id") != policy["repository_id"]):
         raise SourceDenied("GitHub 仓库身份不匹配")
     row = _get(binding, "/commits/" + quote(binding.ref, safe=""))
     return _sha(row.get("sha")), _sha(row["commit"]["tree"]["sha"])

@@ -1,0 +1,48 @@
+<section aria-labelledby="pr-evidence-title">
+  <h3 id="pr-evidence-title">远端检查与评审</h3>
+  {% if observation %}
+    {% set data = observation.payload %}
+    <p class="wl-copy"><strong>{{ feedback_summary }}</strong></p>
+    <p class="wl-muted wl-copy">依据 PR #{{ job.receipt.number }} · {{ observation.head_sha }}<br>
+    最近核对 {{ observation.checked_at.strftime('%Y-%m-%d %H:%M:%S %Z') }} · 记录 {{ observation.id }}</p>
+    <p class="wl-copy">{{ diagnosis }}</p>
+    {% for check in data.checks %}
+    <p class="wl-copy">{{ check.name }} · {{ {'passed':'通过','failed':'失败','pending':'待确认'}[check.state] }} · {{ check.source }} #{{ check.id }}</p>
+    {% endfor %}
+    {% if data.missing %}<p>缺少 {{ data.missing|join('、') }}</p>{% endif %}
+    {% for issue in data.issues %}<p class="wl-copy">Issue #{{ issue.number }} · {{ issue.state }} · {{ issue.version }}{% if issue.changed %} · 版本已变{% endif %}</p>{% endfor %}
+    {% for r in data.reviews %}<p class="wl-copy">评审 #{{ r.id }} · {{ r.state }}</p>{% endfor %}
+    {% if job.repair_origin %}<p>上述反馈属于修复前的远端版本。新候选需另行检查和审批。</p>{% endif %}
+  {% else %}
+    <p>此提交尚无已同步的远端检查或评审结论。</p>
+  {% endif %}
+  {% if job.state=='delivered' and viewer==job.owner_id %}
+    {% if job.sync_id %}<p>正在同步远端反馈</p>
+    {% else %}
+    <form method="post" action="{{ dest }}" class="wl-form">{{ fields() }}
+      {% if job.next_sync %}<p class="wl-muted">下次同步 {{ job.next_sync.strftime('%Y-%m-%d %H:%M:%S %Z') }}</p>{% endif %}
+      <div><button name="action" value="sync" class="wl-btn wl-btn--secondary" data-write>同步 PR 反馈</button></div>
+    </form>
+    {% if observation and not data.error %}
+    <details>
+      <summary>项目摘要{% if job.shared_id %} · 已分享{% endif %}</summary>
+      <p class="wl-copy">{{ share_preview }}</p>
+      <p class="wl-muted wl-copy">研发记录 {{ observation.id }} · {{ observation.observed_at.strftime('%Y-%m-%d %H:%M %Z') }}</p>
+      <p class="wl-muted">项目成员只能看到以上摘要。反馈变化后自动撤下。</p>
+      <form method="post" action="{{ dest }}">{{ fields() }}
+        <input type="hidden" name="feedback_id" value="{{ observation.id }}">
+        <button class="wl-btn wl-btn--secondary" name="action" value="{{ 'withdraw_summary' if job.shared_id else 'share_summary' }}" data-write>{{ '撤下项目摘要' if job.shared_id else '向项目成员分享此摘要' }}</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if can_repair %}
+    <form method="post" action="{{ dest }}" class="wl-form">{{ fields() }}
+      <input type="hidden" name="feedback_id" value="{{ observation.id }}">
+      <label class="wl-field">修复说明<textarea name="repair_note" class="wl-input" rows="3" maxlength="600" placeholder="仅补充原范围内需要修正的行为，请勿粘贴私有日志或凭据"></textarea></label>
+      <label><input name="confirm_scope" type="checkbox" value="yes" required> 已确认反馈属于原目标和批准路径。此操作会消耗一次返工额度。</label>
+      <button class="wl-btn wl-btn--primary" name="action" value="repair" data-write>启动隔离修复</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  {% endif %}
+</section>
