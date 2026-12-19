@@ -12,10 +12,10 @@ from worklore.agents.ports import ModelCall, ModelError, log_call
 from worklore.goals.service import finish_model, reserve_model
 from worklore.identity.accounts import Actor
 from worklore.identity.session import lock_organization
-from worklore.sources import local
+from worklore.sources import github, local
 from worklore.sources.content import SECRET
 
-from . import checks, execution, service, tree
+from . import checks, execution, feedback, remote, service, tree
 
 
 def _claim(tx):
@@ -99,6 +99,8 @@ def _call(ctx, who):
     if writing:
         if j["code"]:
             inputs.update(previous=j["code"], evidence=j["report"], regression=j["suite"])
+        if j.get("repair_origin"):
+            inputs["feedback"] = ctx.repair_evidence
         instruction = "按目标修改代码，edits 返回相对基准的所有修改和新增文件的完整文本。不要修改测试或配置。"
     else:
         instruction = "独立设计可执行回归。只新增测试文件，提供完整文本。coverage 将从 1 开始的每个验收项对应到实际运行的唯一用例名。"
@@ -195,7 +197,7 @@ def run_once(transaction, model):
     with transaction() as tx:
         picked = _claim(tx)
     if isinstance(picked, bool):
-        return picked
+        return picked or feedback.run_once(transaction)
     if len(picked) == 2:
         expired, _ = picked
         with transaction() as tx:
@@ -230,7 +232,32 @@ def run_once(transaction, model):
             return current(tx)
 
     active.operation = op
+
+    def authorized(mark=None, *, refused=False):
+        with transaction() as tx:
+            if not current(tx):
+                raise remote.Conflict("授权或开发任务已失效")
+            review = tx.execute(
+                """SELECT id,ref_started_at,pr_started_at FROM development_reviews
+                WHERE job_id=%s AND approval=%s AND decision='approve' AND receipt IS NULL FOR UPDATE""",
+                (j["id"], Jsonb(j["approval"])),
+            ).fetchone()
+            if not review:
+                raise remote.Conflict("本次交付没有有效批准")
+            if mark:
+                column = {"ref": "ref_started_at", "pr": "pr_started_at"}[mark]
+                if refused:
+                    tx.execute(f"UPDATE development_reviews SET {column}=NULL WHERE id=%s", (review["id"],))
+                    return review
+                if review[column]:
+                    raise remote.Unavailable("duplicate")
+                tx.execute(
+                    f"UPDATE development_reviews SET {column}=clock_timestamp() WHERE id=%s", (review["id"],)
+                )
+            return review
+
     state, reason = "blocked", "开发结果不可用"
+    source_denied = False
     try:
         if engine == "builtin":
             call = _call(ctx, who)
@@ -262,6 +289,11 @@ def run_once(transaction, model):
                     patch = execution.Patch.model_validate(output)
                     if j["code"] and patch.files() == execution.Patch.model_validate(j["code"]).files():
                         raise ValueError("实现没有变化")
+                    if (
+                        j.get("repair_origin")
+                        and not set(execution.Patch.model_validate(j["code"]).files()) <= patch.files().keys()
+                    ):
+                        raise ValueError("修复必须保留已交付的文件范围，不能删除文件")
                     j["code"] = patch.model_dump()
                     state = "check" if j["suite"] else "regress"
                 else:
@@ -273,6 +305,9 @@ def run_once(transaction, model):
                 reason = patch.reason
         elif stage == "check":
             state, reason = _check(ctx, base, active)
+        elif stage == "deliver" and engine == "github":
+            j["receipt"] = remote.deliver(ctx, base, _candidate(ctx, base), authorized)
+            state, reason = "delivered", "已提交指定 PR，等待同步远端检查与评审"
         elif stage == "deliver":
             with transaction() as tx:
                 j["recovery"] = tx.execute(
@@ -280,6 +315,13 @@ def run_once(transaction, model):
                     (j["id"],),
                 ).fetchone()["retry"]
             state, reason, commit = _deliver(ctx, base, active)
+    except (remote.Conflict, github.SourceDenied) as exc:
+        source_denied = isinstance(exc, github.SourceDenied)
+        state, reason = "blocked", str(exc)
+    except remote.Refused:
+        state, reason = "unknown", "GitHub 明确拒绝本次请求，请核对权限或限流后按原操作对账"
+    except remote.Unavailable:
+        state, reason = "unknown", "GitHub 结果待核对，请使用原操作对账"
     except ModelError as exc:
         result = exc.result
         state, reason = "environment", "模型调用中止 · " + exc.reason
@@ -296,6 +338,8 @@ def run_once(transaction, model):
     with transaction() as tx:
         lock_organization(tx, owner.org_id)
         valid = current(tx)
+        if valid and source_denied:
+            service.invalidate_source(tx, ctx)
         call_id = None
         if not valid:
             state, reason = "blocked", "授权、期限或任务已变化，结果未采用"
@@ -350,10 +394,22 @@ def run_once(transaction, model):
                     (Jsonb(j["report"]), j["candidate"], j["parent_sha"], j["stamp"], j["attempt"], j["id"]),
                 )
             if stage == "deliver" and state == "delivered":
+                if engine == "github":
+                    tx.execute(
+                        """UPDATE development_jobs SET feedback_id=NULL,shared_id=NULL,repair_origin=NULL,
+                        repair_note=NULL,sync_id=NULL,sync_deadline=NULL,
+                        next_sync=CASE WHEN %s THEN clock_timestamp() END WHERE id=%s""",
+                        (j["remote_options"]["poll"], j["id"]),
+                    )
                 tx.execute("UPDATE development_jobs SET receipt=%s WHERE id=%s", (Jsonb(j["receipt"]), j["id"]))
+                saved = (
+                    {key: j[key] for key in ("code", "suite", "report", "stamp")}
+                    if engine == "github"
+                    else None
+                )
                 tx.execute(
-                    "UPDATE development_reviews SET receipt=%s WHERE job_id=%s AND approval=%s",
-                    (Jsonb(j["receipt"]), j["id"], Jsonb(j["approval"])),
+                    "UPDATE development_reviews SET receipt=%s,delivered_evidence=%s WHERE job_id=%s AND approval=%s",
+                    (Jsonb(j["receipt"]), Jsonb(saved) if saved else None, j["id"], Jsonb(j["approval"])),
                 )
         tx.execute(
             """UPDATE development_jobs SET state=%s,reason=%s,version=version+1,updated_at=clock_timestamp(),

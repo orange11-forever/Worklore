@@ -25,7 +25,12 @@
     <label class="wl-field">实现工具<select name="engine" class="wl-input"><option value="builtin">内置模型</option>
     {% if dev.policy.codex %}<option value="codex">Codex {{ dev.policy.codex.version }} · 最多 {{ dev.policy.codex.limit }} 次，每次 {{ dev.policy.codex.timeout }} 秒</option>{% endif %}</select></label>
     <label class="wl-field">交付终点<select class="wl-input" name="destination"><option value="preview">仅查看和导出</option>
-    {% if dev.snapshot.origin=='local' and dev.policy.local and dev.policy.profile %}<option value="local">另审后创建本地分支</option>{% endif %}</select></label>
+    {% if dev.snapshot.origin=='local' and dev.policy.local and dev.policy.profile %}<option value="local">另审后创建本地分支</option>{% endif %}
+    {% if dev.snapshot.origin=='github' and dev.policy.github and dev.policy.profile %}<option value="github">另审后在 {{ dev.binding.github }} 创建 PR</option>{% endif %}</select></label>
+    {% if dev.snapshot.origin=='github' and dev.policy.github and dev.policy.profile %}
+    {% if dev.policy.github.poll_seconds %}<label><input type="checkbox" name="poll" value="yes"> PR 创建后每 {{ dev.policy.github.poll_seconds }} 秒同步检查和评审</label>{% endif %}
+    {% if dev.policy.github.repair %}<label><input type="checkbox" name="allow_repair" value="yes"> 允许负责人根据反馈启动范围内的隔离修复。更新 PR 仍需重新审批。</label>{% endif %}
+    {% endif %}
     <label class="wl-field">新分支<input class="wl-input" name="branch" value="worklore/{{ brief.id }}"></label>
     <p class="wl-muted">启动后向选定工具提供上列文件、目标和调查结论，并在隔离副本中执行检查。你将作为本次配置联系人接收环境问题。自动返工最多两轮。不会纳入未提交的工作。</p>
     <button class="wl-btn wl-btn--primary" name="action" value="start" data-write>授权本版开发</button>
@@ -49,13 +54,32 @@
   <details><summary>执行记录 · {{ runs|length }}</summary>
   {% for r in runs %}<p class="wl-copy">{{ r.started_at }} · {{ r.display_name }} · {{ r.engine }}{% if r.simulated %}（模拟）{% endif %} · {{ r.stage }} · {{ r.outcome or '进行中' }} · {{ r.elapsed_ms }} ms · 用量 {{ r.usage or '未知' }} · {{ r.id }}</p>{% endfor %}</details>
   {% if job.approval %}<p class="wl-copy">操作 {{ job.approval.operation }}</p>{% endif %}
-  {% if job.receipt %}<p class="wl-copy">回执 {{ job.receipt }}</p>{% endif %}
+  {% if job.destination=='github' %}
+    <p class="wl-copy">{{ dev.binding.github }} · {{ job.branch }} → {{ dev.binding.ref }}</p>
+    <p class="wl-muted wl-copy">仓库编号 {{ dev.policy.github.repository_id }} · 远端必需检查 {{ dev.policy.github.required_checks|join('、') or '未指定' }} · {{ '已授权轮询' if job.remote_options.poll else '手动同步' }} · {{ '允许确认后隔离修复' if job.remote_options.repair else '仅诊断反馈' }}</p>
+    {% if job.approval %}
+      <h3>{{ '向原 PR 推送新提交' if job.approval.action=='update' else '推送新分支并创建 PR' }}</h3>
+      <p class="wl-copy"><strong>{{ job.approval.title }}</strong></p><pre class="wl-copy">{{ job.approval.body }}</pre>
+      <p class="wl-copy">父提交 {{ job.approval.parent }}</p>
+    {% endif %}
+    {% if job.receipt %}<p class="wl-copy"><a href="{{ job.receipt.url }}" rel="noreferrer">PR #{{ job.receipt.number }}</a> · 远端提交 {{ job.receipt.sha }}</p>{% endif %}
+    {% if job.receipt %}{% include "development_feedback.html" %}{% endif %}
+  {% elif job.receipt %}<p class="wl-copy">回执 {{ job.receipt }}</p>{% endif %}
   <form method="post" action="{{ dest }}" class="wl-form">{{ fields() }}
     {% if viewer == job.owner_id and job.state=='verified' and job.destination!='preview' %}
+    {% if job.destination=='github' and job.receipt %}
+    <p class="wl-copy">向原 PR #{{ job.receipt.number }} 推送本次提交，保留原标题与正文。</p>
+    <p class="wl-copy"><strong>{{ job.receipt.title }}</strong></p><pre class="wl-copy">{{ job.receipt.body }}</pre>
+    {% endif %}
+    {% if job.destination=='github' and not job.receipt %}
+    <label class="wl-field">PR 标题<input name="title" class="wl-input" maxlength="180"></label>
+    <label class="wl-field">PR 正文<textarea name="body" class="wl-input" maxlength="4000" rows="4"></textarea></label>
+    <p class="wl-muted">只填写可以向目标仓库公开的内容。审核人将核对标题、正文和提交。</p>
+    {% endif %}
     <label><input type="checkbox" name="coverage" value="yes"> 我已核对每项验收与用例覆盖</label>
     <button name="action" value="request" class="wl-btn wl-btn--primary" data-write>申请交付此提交</button>
     {% elif viewer==job.reviewer and job.state=='requested' %}
-    <button name="action" value="approve" class="wl-btn wl-btn--primary" data-write>批准创建指定分支</button>
+    <button name="action" value="approve" class="wl-btn wl-btn--primary" data-write>{{ ('批准更新原 PR' if job.receipt else '批准推送分支并创建 PR') if job.destination=='github' else '批准创建指定分支' }}</button>
     <button name="action" value="reject" class="wl-btn wl-btn--secondary" data-write>拒绝交付</button>
     {% elif viewer==job.owner_id and job.state=='unknown' %}
     <button name="action" value="reconcile" class="wl-btn wl-btn--primary" data-write>按原操作对账</button>

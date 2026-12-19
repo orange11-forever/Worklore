@@ -188,6 +188,8 @@ def register_goal_routes(app: FastAPI, templates):
                     context["progress_reply"] = visible_claims(progress, context.get("timeline", []))
             else:
                 context["goals"] = list(_history(tx, actor, project_id))
+                from worklore.development.feedback import shared
+                context["development_summaries"]=shared(tx,actor,project_id)
                 if response:
                     context["replay"] = response.replay
                     if response.result:

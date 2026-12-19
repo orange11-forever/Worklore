@@ -103,4 +103,14 @@ def timeline(tx: Tx, actor: Actor, brief_id: UUID) -> list[dict]:
                 "summary": text,
             }
         )
+    from worklore.development import feedback, service
+    if tx.execute("SELECT 1 FROM development_jobs WHERE baseline_id=%s AND receipt IS NOT NULL",(baseline,)).fetchone():
+        try:
+            current=service.context(tx,actor,brief_id)
+            row=feedback.latest(tx,current.job)
+            if row:
+                items.append({"event_id":row["id"],"created_at":row["observed_at"],"actor":"GitHub",
+                    "summary":f"PR #{current.job['receipt']['number']} · {row['head_sha']} · "+feedback.summary(row["payload"])})
+        except (HTTPException,ValueError):
+            pass
     return sorted(items, key=lambda item: item["created_at"], reverse=True)

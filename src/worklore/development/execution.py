@@ -51,12 +51,26 @@ class External(Strict):
     timeout: int = Field(ge=10, le=540)
 
 
+class GitHubPolicy(Strict):
+    repository_id: int = Field(gt=0)
+    required_checks: list[str] = Field(default_factory=list, max_length=50)
+    poll_seconds: int | None = Field(default=None, ge=60, le=86400)
+    repair: bool = False
+
+    @model_validator(mode="after")
+    def check_names(self):
+        if any(not n.strip() or len(n) > 128 or SECRET.search(n) for n in self.required_checks):
+            raise ValueError("检查名称无效")
+        return self
+
+
 class Policy(Strict):
     write: list[str] = Field(min_length=1, max_length=50)
     tests: list[str] = Field(min_length=1, max_length=50)
     profile: Profile | None = None
     codex: External | None = None
     local: bool = False
+    github: GitHubPolicy | None = None
     self_review: bool = False
 
     @model_validator(mode="after")
